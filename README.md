@@ -1,7 +1,5 @@
 # megane-datalogger
 
-Monitorización del aceite y de las rpm para el Renault Mégane Coupé (K4M) de resistencia de RDM Motorsport.
-
 Un **ESP32** mide la **presión y la temperatura del aceite** (sensores en un sándwich del filtro) y las **rpm** (señal del cuentavueltas). Con eso calcula si la presión es la que corresponde a ese régimen. Los datos se muestran en **RealDash** (móvil o PC, por Bluetooth) y se graban en una **microSD** para analizarlos después de la carrera.
 
 ## Conexiones

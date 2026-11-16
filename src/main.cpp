@@ -2,6 +2,8 @@
 #include <Wire.h>
 #include <Adafruit_ADS1X15.h>
 #include <BluetoothSerial.h>
+#include "esp_rom_sys.h"     // esp_rom_delay_us (seguro dentro de la ISR)
+#include "soc/gpio_reg.h"    // GPIO_IN_REG: lectura directa del pin en la ISR
 
 // ==========================================================
 //  Megane endurance - Presion, temperatura de aceite y rpm
@@ -57,30 +59,49 @@ const uint32_t RPM_ANTIRREBOTE_US =
     (uint32_t)(60000000.0 / (RPM_MAX * PULSOS_POR_VUELTA));
 const uint32_t RPM_TIMEOUT_US = 500000;      // 0,5 s sin pulsos -> motor parado
 
-// Un valor que se desvie mas de este porcentaje del actual se considera
-// sospechoso y se descarta UNA vez. Si la siguiente lectura lo confirma,
-// se acepta: asi el ruido suelto se filtra pero un cambio real solo
-// cuesta una ventana de retardo.
-const float RPM_DESVIO_MAX = 0.40;   // 40 %
-const unsigned long RPM_VENTANA_MS = 200;
+// Por que se descartaron la media por ventanas y el rechazo de atipicos:
+//  - Un pulso falso entre dos buenos parte un periodo en dos y la media de
+//    la ventana sube ~14 % al ralenti (~+120 rpm). Esos eran los saltos.
+//  - El rechazo de atipicos (>40 %) no veia esos saltos, y al cortar gas
+//    tiraba una de cada dos ventanas: de ahi la "inercia".
+// Ahora: cada periodo entre pulsos se guarda y las rpm salen de la MEDIANA
+// de los ultimos N. Un pulso falso aislado produce dos periodos cortos que
+// la mediana ignora, sin anadir retardo a los cambios reales.
+const int RPM_N_MEDIANA = 5;
 
-portMUX_TYPE muxRpm = portMUX_INITIALIZER_UNLOCKED;
-volatile uint32_t ultimoPulso = 0;
-volatile uint32_t periodoAcum = 0;
-volatile uint16_t pulsosAcum  = 0;
+// Tiempo que se espera tras el flanco antes de comprobar que la linea esta
+// realmente baja. El ESP32 no tiene histeresis y con flancos lentos (PC817 +
+// pull-up de 10k) la interrupcion FALLING puede saltar tambien en la SUBIDA.
+// Si tras este tiempo la linea esta alta, no era un flanco de bajada real.
+const uint32_t RPM_CONFIRMAR_US = 10;
+
+// Buffer circular de marcas de tiempo: la interrupcion solo apunta cuando
+// llego cada pulso y todo el calculo se hace en el loop.
+const uint32_t RPM_BUF_N = 64;              // potencia de 2
+volatile uint32_t bufPulsos[RPM_BUF_N];
+volatile uint32_t bufCabeza = 0;            // total de pulsos escritos (ISR)
+uint32_t bufCola = 0;                       // total de pulsos leidos (loop)
+volatile uint32_t ultimoFlanco = 0;
+volatile uint32_t flancosDescartados = 0;   // diagnostico (trama 3204)
 
 void IRAM_ATTR contarPulso() {
   uint32_t ahora = micros();
-  uint32_t delta = ahora - ultimoPulso;
-  if (delta < RPM_ANTIRREBOTE_US) return;
-  ultimoPulso = ahora;
-  portENTER_CRITICAL_ISR(&muxRpm);
-  periodoAcum += delta;
-  pulsosAcum++;
-  portEXIT_CRITICAL_ISR(&muxRpm);
+  esp_rom_delay_us(RPM_CONFIRMAR_US);
+  if (REG_READ(GPIO_IN_REG) & (1UL << PIN_RPM)) {   // linea alta: falso
+    flancosDescartados++;
+    return;
+  }
+  if (ahora - ultimoFlanco < RPM_ANTIRREBOTE_US) {
+    flancosDescartados++;
+    return;
+  }
+  ultimoFlanco = ahora;
+  bufPulsos[bufCabeza % RPM_BUF_N] = ahora;
+  bufCabeza++;
 }
 
-float rpm = 0;
+float rpm = 0;                // sin filtro (mediana)
+uint32_t periodoMediana = 0;  // us, diagnostico
 
 // ---------- Presion esperada segun regimen (K4M) ----------
 // Rampa hasta ~4000 rpm y meseta en la valvula de descarga.
@@ -91,7 +112,10 @@ const float P_PENDIENTE = 0.0009;  // bar por rpm
 // ---------- Filtrado exponencial ----------
 const float ALFA_PRESION = 0.25;   // rapido: la presion importa al instante
 const float ALFA_TEMP    = 0.03;   // lento: la temperatura no salta
-const float ALFA_RPM     = 0.35;   // ~570 ms de constante, como la aguja del cuadro
+// rpm: se evalua en cada vuelta del loop (~50 ms). Con 0,5 la constante es
+// ~70 ms: suaviza el ultimo escalon sin dar inercia. La mediana ya quita el
+// ruido; si se quiere aguja mas tranquila, mejor amortiguar en RealDash.
+const float ALFA_RPM     = 0.5;
 
 float presionFilt = 0;
 float tempFilt    = 20;
@@ -147,7 +171,7 @@ void setup() {
 
   // El PC817 invierte: senal alta en el cuadro -> GPIO a masa -> flanco de bajada
   pinMode(PIN_RPM, INPUT);                  // la pull-up es la 10k externa
-  ultimoPulso = micros();
+  ultimoFlanco = micros();
   attachInterrupt(digitalPinToInterrupt(PIN_RPM), contarPulso, FALLING);
 
   SerialBT.begin("RDM-Motorsport");
@@ -159,54 +183,77 @@ void setup() {
 }
 
 // ==========================================================
-//  Calculo de rpm: se mide el periodo medio, no se cuentan pulsos.
-//  Contar en una ventana fija da mala resolucion al ralenti.
+//  Calculo de rpm: mediana de los ultimos periodos entre pulsos.
+//  Se llama en cada vuelta del loop.
 // ==========================================================
 void actualizarRpm() {
-  static unsigned long ultimaEval = 0;
-  static bool arrancado = false;
-  static bool yaRechazado = false;
+  static uint32_t periodos[RPM_N_MEDIANA];
+  static int nPeriodos = 0;
+  static int idxPeriodo = 0;
+  static uint32_t tUltimo = 0;
+  static bool hayUltimo = false;
 
-  if (millis() - ultimaEval < RPM_VENTANA_MS) return;
-  ultimaEval = millis();
+  // 1) Pasar los pulsos nuevos del buffer a la lista de periodos
+  uint32_t cabeza = bufCabeza;
+  if (cabeza - bufCola > RPM_BUF_N) {      // desbordado (no deberia pasar):
+    bufCola = cabeza - RPM_BUF_N;          // quedarse con los mas recientes
+    hayUltimo = false;
+    nPeriodos = 0;
+    idxPeriodo = 0;
+  }
+  while (bufCola != cabeza) {
+    uint32_t t = bufPulsos[bufCola % RPM_BUF_N];
+    bufCola++;
+    if (hayUltimo) {
+      uint32_t p = t - tUltimo;
+      if (p < RPM_TIMEOUT_US) {
+        periodos[idxPeriodo] = p;
+        idxPeriodo = (idxPeriodo + 1) % RPM_N_MEDIANA;
+        if (nPeriodos < RPM_N_MEDIANA) nPeriodos++;
+      } else {
+        nPeriodos = 0;                     // venia de parado: empezar de cero
+        idxPeriodo = 0;
+      }
+    }
+    tUltimo = t;
+    hayUltimo = true;
+  }
 
-  uint32_t p; uint16_t n; uint32_t ult;
-  portENTER_CRITICAL(&muxRpm);
-  p = periodoAcum; n = pulsosAcum; ult = ultimoPulso;
-  periodoAcum = 0; pulsosAcum = 0;
-  portEXIT_CRITICAL(&muxRpm);
-
-  if (n >= 2) {
-    float periodoMedio = (float)p / n;                       // us por pulso
-    rpm = 60000000.0f / (periodoMedio * PULSOS_POR_VUELTA);
-    if (rpm > RPM_MAX) rpm = RPM_MAX;
-  } else if ((uint32_t)(micros() - ult) > RPM_TIMEOUT_US) {
-    // Motor parado: a cero de golpe. Dejar que el filtro decaiga solo
-    // tardaba varios segundos en llegar a cero.
+  // 2) Motor parado: a cero de golpe
+  uint32_t desdeUltimo = micros() - tUltimo;
+  if (!hayUltimo || desdeUltimo > RPM_TIMEOUT_US) {
     rpm = 0;
-    arrancado = false;
-    yaRechazado = false;
     rpmFilt = 0;
+    periodoMediana = 0;
+    nPeriodos = 0;
+    idxPeriodo = 0;
     return;
   }
+  if (nPeriodos < 3) return;               // arrancando: aun pocos datos
 
-  if (!arrancado) {
-    if (rpm > 300) { rpmFilt = rpm; arrancado = true; }   // enganche directo
-    return;
+  // 3) Mediana de los periodos guardados
+  uint32_t orden[RPM_N_MEDIANA];
+  for (int i = 0; i < nPeriodos; i++) orden[i] = periodos[i];
+  for (int i = 1; i < nPeriodos; i++) {    // insercion: son 5 elementos
+    uint32_t v = orden[i];
+    int j = i - 1;
+    while (j >= 0 && orden[j] > v) { orden[j + 1] = orden[j]; j--; }
+    orden[j + 1] = v;
   }
+  periodoMediana = orden[nPeriodos / 2];
 
-  // Rechazo de atipicos con una sola oportunidad: si la lectura se dispara
-  // respecto a la actual se ignora, pero si la siguiente la confirma se
-  // acepta. Un cambio real de regimen solo pierde una ventana.
-  float desvio = fabsf(rpm - rpmFilt) / fmaxf(rpmFilt, 300.0f);
-  if (desvio > RPM_DESVIO_MAX && !yaRechazado) {
-    yaRechazado = true;
-    return;
-  }
-  yaRechazado = false;
+  // Si el siguiente pulso ya llega claramente tarde, el motor va mas lento
+  // de lo que dice la mediana: no esperar a que llegue para bajar.
+  float periodo = (float)periodoMediana;
+  float retraso = desdeUltimo * 0.8f;
+  if (retraso > periodo) periodo = retraso;
 
-  rpmFilt += ALFA_RPM * (rpm - rpmFilt);
-  if (rpmFilt < 0) rpmFilt = 0;
+  rpm = 60000000.0f / (periodo * PULSOS_POR_VUELTA);
+  if (rpm > RPM_MAX) rpm = RPM_MAX;
+
+  // 4) Filtro ligero (enganche directo al arrancar)
+  if (rpmFilt == 0) rpmFilt = rpm;
+  else              rpmFilt += ALFA_RPM * (rpm - rpmFilt);
 }
 
 // ==========================================================
@@ -288,6 +335,14 @@ void loop() {
       ponerInt16(datos, 4, (int16_t)(v3v3 * 1000));
       ponerInt16(datos, 6, (int16_t)(temp * 10));
       enviarFrame(3202, datos);
+
+      // 3204 - diagnostico de rpm
+      uint32_t desc = flancosDescartados;
+      ponerInt16(datos, 0, (int16_t)(desc & 0x7FFF));            // flancos descartados (acumulado)
+      ponerInt16(datos, 2, (int16_t)rpm);                        // rpm sin filtro (mediana)
+      ponerInt16(datos, 4, (int16_t)min(periodoMediana / 10, (uint32_t)32767)); // periodo, x10 us
+      ponerInt16(datos, 6, 0);                                   // libre
+      enviarFrame(3204, datos);
     }
 
     // 3203 - rpm y margen de presion
@@ -320,7 +375,10 @@ void loop() {
     Serial.print(" C  (sin filtro "); Serial.print(temp, 1); Serial.println(" C)");
 
     Serial.print("         RPM: "); Serial.print(rpmFilt, 0);
-    Serial.print(" (cruda "); Serial.print(rpm, 0); Serial.print(")");
+    Serial.print(" (cruda "); Serial.print(rpm, 0);
+    Serial.print(", periodo "); Serial.print(periodoMediana);
+    Serial.print(" us, descartados "); Serial.print(flancosDescartados);
+    Serial.print(")");
     Serial.print("   Esperada: "); Serial.print(pEsperada, 2);
     Serial.print(" bar   Margen: ");
     if (margenValido) { Serial.print(margen, 2); Serial.println(" bar"); }

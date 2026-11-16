@@ -1,1 +1,110 @@
-# dash-display
+# megane-datalogger
+
+Monitorización del aceite y de las rpm para el Renault Mégane Coupé (K4M) de resistencia de RDM Motorsport.
+
+Un **ESP32** mide la **presión y la temperatura del aceite** (sensores en un sándwich del filtro) y las **rpm** (señal del cuentavueltas). Con eso calcula si la presión es la que corresponde a ese régimen. Los datos se muestran en **RealDash** (móvil o PC, por Bluetooth) y se graban en una **microSD** para analizarlos después de la carrera.
+
+## Conexiones
+
+```mermaid
+flowchart LR
+  subgraph COCHE[Coche]
+    TACO["Señal del cuentavueltas<br/>(ECU → cuadro)"]
+    PRES["Sensor de presión<br/>0–100 psi · 0,5–4,5 V"]
+    NTC["Sensor de temperatura<br/>(NTC)"]
+  end
+
+  subgraph PLACA[Placa]
+    R5(["Rail 5 V"])
+    R33(["Rail 3V3 del ESP32"])
+    OPTO["PC817<br/>optoacoplador"]
+    ADS["ADS1115<br/>ADC 16 bits · I2C 0x48"]
+    ESP["ESP32"]
+    SD["Módulo microSD"]
+  end
+
+  APP["RealDash<br/>(móvil / PC)"]
+
+  TACO -- "LED + R serie" --> OPTO
+  OPTO -- "colector → GPIO23<br/>pull-up 10k a 3V3" --> ESP
+
+  R5 -- alimenta --> PRES
+  PRES -- "divisor 989 Ω / 2180 Ω → A3" --> ADS
+  R33 -- alimenta --> NTC
+  NTC -- "divisor con 2,2k a GND → A2" --> ADS
+  R5 -- "divisor 2,2k / 2,2k → A0" --> ADS
+  R33 -- "divisor 2,2k / 2,2k → A1" --> ADS
+
+  ADS -- "I2C: SDA GPIO14 · SCL GPIO13" --> ESP
+  R5 -- alimenta --> SD
+  ESP -- "SPI: SCK 18 · MISO 19 · MOSI 21 · CS 22" --> SD
+  ESP -. "Bluetooth SPP · RealDash CAN" .-> APP
+```
+
+| ESP32 | Conectado a |
+|---|---|
+| GPIO14 / GPIO13 | ADS1115 SDA / SCL |
+| GPIO23 | Colector del PC817 (pull-up de 10k a 3V3) |
+| GPIO18 / 19 / 21 / 22 | microSD SCK / MISO / MOSI / CS |
+
+| ADS1115 | Señal |
+|---|---|
+| A0 | Rail de 5 V ÷ 2 (referencia para la presión) |
+| A1 | Rail de 3V3 ÷ 2 (referencia para la NTC) |
+| A2 | Punto medio entre la NTC y la resistencia fija de 2,2k |
+| A3 | Sensor de presión, con divisor de 0,688 |
+
+> El módulo microSD (regulador AMS1117 + 74LVC125) **se alimenta a 5 V**. Lleva un condensador de 47–100 µF junto a él. No se usa el SPI por defecto porque su MOSI es el GPIO23, que es el de las rpm.
+
+## Cómo funciona
+
+Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
+
+1. **rpm** (`actualizarRpm`)
+   - La señal del cuentavueltas da **2 pulsos por vuelta** y entra por el PC817, que la invierte, así que la interrupción salta en el flanco de bajada.
+   - La interrupción solo apunta la hora de cada pulso en un buffer circular. Antes comprueba que la línea esté realmente baja: el ESP32 no tiene histéresis y con flancos lentos da disparos falsos.
+   - En el loop, la rpm es la **mediana de los últimos 5 periodos** entre pulsos. Así, un pulso falso aislado no produce saltos. Después pasa por un filtro exponencial ligero.
+   - Si pasa 0,5 s sin pulsos, la rpm se pone a cero (motor parado).
+2. **Presión**
+   - El ADS1115 lee el sensor (A3) y el rail de 5 V (A0).
+   - El cálculo es **ratiométrico**: la tensión del sensor se divide por la del rail real, así que las variaciones de los 5 V no afectan a la medida.
+3. **Temperatura**
+   - La NTC forma un divisor con 2,2k sobre 3V3. Con la tensión de A2 y el rail real (A1) se calcula su resistencia.
+   - La temperatura sale de **interpolar en una tabla** de resistencia y temperatura (de 20 a 150 °C).
+4. **Presión esperada y margen**
+   - Modelo simple del K4M: `min(3,9 bar; 0,25 + 0,0009·rpm)`.
+   - El **margen** es la presión medida menos la esperada. Si es negativo, hay menos presión de la que debería a ese régimen.
+   - Solo es válido con el motor por encima de 400 rpm.
+5. **Envío a RealDash**: por Bluetooth SPP (`RDM-Motorsport`) con el protocolo RealDash CAN. Cada trama lleva un ID y 8 bytes (4 valores int16). La definición está en `dashboard/megane.xml`.
+6. **Registro en microSD** (`src/registro.*`)
+   - Cada arranque crea `log_NNNN.csv`, con una línea por vuelta del loop, y `pul_NNNN.csv`, con la marca de tiempo de cada pulso de rpm, que sirve para depurar.
+   - Las líneas se acumulan en RAM y se escriben en la tarjeta **una vez por segundo**, así que un corte de corriente pierde como mucho un segundo.
+   - Sin tarjeta, todo lo demás funciona igual.
+
+### Tramas RealDash
+
+| ID | Frecuencia | Contenido |
+|---|---|---|
+| 3200 | ~20 Hz | presión, temperatura, rail 5 V, contador |
+| 3201 | 1 Hz | tensiones crudas A0–A3 (diagnóstico) |
+| 3202 | 1 Hz | resistencia NTC, psi, rail 3V3, temperatura sin filtrar (diagnóstico) |
+| 3203 | ~20 Hz | rpm, margen de presión, presión esperada, margen válido |
+| 3204 | 1 Hz | flancos descartados, rpm sin filtrar, periodo, estado de la SD (diagnóstico) |
+
+Las tramas de diagnóstico van a 1 Hz porque enviarlo todo a 20 Hz satura el Bluetooth.
+
+## Calibración
+
+Están al principio de `main.cpp` y se midieron en banco:
+
+- **Divisores:** medidos con el multímetro (`DIV_PRESION`, `DIV_REF`).
+- **Offset de la presión** (`OFFSET_PSI`): la lectura en reposo.
+- **Offset de la temperatura** (`OFFSET_TEMP`): calibrado en agua hirviendo.
+- **Pulsos por vuelta** (`PULSOS_POR_VUELTA = 2`): verificado contra el cuadro.
+
+## Compilar y flashear
+
+Es un proyecto de **PlatformIO** (`esp32dev`, framework Arduino):
+
+- Ábrelo en VS Code con la extensión PlatformIO y usa *Build* / *Upload*. El puerto está en `platformio.ini` (`COM5`).
+- La única librería externa es `Adafruit ADS1X15`; PlatformIO la descarga sola.

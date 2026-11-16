@@ -51,6 +51,10 @@ flowchart LR
   ESP -. "Bluetooth SPP · RealDash CAN" .-> APP
 ```
 
+### Montaje en placa perforada (70 × 90)
+
+![Distribución de la placa perforada](docs/placa-perforada.png)
+
 | ESP32 | Conectado a |
 |---|---|
 | GPIO14 / GPIO13 | ADS1115 SDA / SCL |
@@ -67,7 +71,7 @@ flowchart LR
 
 El ADS1115 se alimenta a **3V3** desde el ESP32, así que ninguna entrada puede pasar de ~3,3 V. Con los divisores, el máximo es 3,1 V en A3 (sensor a 4,5 V) y 2,5 V en A0.
 
-> **Alimentación:** el positivo de 12 V pasa por un fusible de 1 A y entra en un buck de 5 V / 3 A. Entre IN+ e IN− hay un TVS 1.5KE39A que recorta los picos del alternador (load dump). Del rail de 5 V se alimentan el ESP32, el sensor de presión y la microSD; el 3V3 lo da el regulador del ESP32 y alimenta el ADS1115, la NTC y la pull-up del PC817.
+> **Alimentación:** el positivo sale de un 12 V bajo llave de la caja de fusibles y el negativo de una masa de carrocería. El positivo pasa por un fusible de 1 A y entra en un buck de 5 V / 3 A. Entre IN+ e IN− hay un TVS 1.5KE39A que recorta los picos del alternador (load dump). Del rail de 5 V se alimentan el ESP32, el sensor de presión y la microSD; los 5 V entran al ESP32 por **VIN**; el 3V3 lo da el regulador del ESP32 y alimenta el ADS1115, la NTC y la pull-up del PC817.
 >
 > **Masas:** los sensores van a la masa de la placa (GND del ESP32), no a la del motor. La señal de rpm entra aislada por el PC817: su lado del LED usa la masa del coche (el negativo que viene del cuadro) y su lado del transistor, la de la placa.
 >

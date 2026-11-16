@@ -76,7 +76,23 @@ El ADS1115 tiene ADDR a masa (dirección 0x48) y ALRT sin conectar. Se alimenta 
 >
 > **Masas:** los sensores van a la masa de la placa (GND del ESP32), no a la del motor. La señal de rpm entra aislada por el PC817: su lado del LED usa la masa del coche (el negativo que viene del cuadro) y su lado del transistor, la de la placa.
 >
-> El módulo microSD (regulador AMS1117 + 74LVC125) **se alimenta a 5 V**. Lleva un condensador de 47–100 µF junto a él. No se usa el SPI por defecto porque su MOSI es el GPIO23, que es el de las rpm.
+### Módulo microSD
+
+| Módulo SD | Va a | Placa perforada |
+|---|---|---|
+| VCC | Rail de 5 V (el mismo que VIN) | **5 V, no 3V3** |
+| GND | GND | |
+| SCK | GPIO18 | fila L, D18 |
+| MISO | GPIO19 | fila L, D19 |
+| MOSI | GPIO21 | fila L, D21 |
+| CS | GPIO22 | fila L, D22 |
+| — | Electrolítico de 47–100 µF entre VCC y GND, pegado al módulo | banda al negativo |
+
+- El orden de los pines cambia según el fabricante del módulo: **guíate por la serigrafía**, no por la posición.
+- El módulo (regulador AMS1117 + 74LVC125) está pensado para 5 V. A 3V3 la tarjeta queda baja de tensión y da errores intermitentes.
+- Cables cortos, idealmente de menos de 15–20 cm, porque el SPI va a 10 MHz.
+- No se usa el SPI por defecto porque su MOSI es el GPIO23, que es el de las rpm.
+- Tarjeta de 8–32 GB en **FAT32**, mejor de tipo *High Endurance*. Sujétala con cinta kapton por las vibraciones.
 
 ## Cómo funciona
 

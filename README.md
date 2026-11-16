@@ -9,12 +9,16 @@ Un **ESP32** mide la **presión y la temperatura del aceite** (sensores en un s�
 ```mermaid
 flowchart LR
   subgraph COCHE[Coche]
+    BAT["12 V del coche"]
     TACO["Señal del cuentavueltas<br/>(ECU → cuadro)"]
     PRES["Sensor de presión<br/>0–100 psi · 0,5–4,5 V"]
     NTC["Sensor de temperatura<br/>(NTC)"]
   end
 
   subgraph PLACA[Placa]
+    FUS["Fusible 1 A"]
+    TVS["TVS 1.5KE39A<br/>entre IN+ e IN−"]
+    BUCK["Buck 8–50 V → 5 V 3 A"]
     R5(["Rail 5 V"])
     R33(["Rail 3V3 del ESP32"])
     OPTO["PC817<br/>optoacoplador"]
@@ -25,11 +29,16 @@ flowchart LR
 
   APP["RealDash<br/>(móvil / PC)"]
 
-  TACO -- "LED + R serie" --> OPTO
+  BAT -- "+" --> FUS --> BUCK
+  TVS -. "recorta picos > 39 V<br/>(load dump)" .- BUCK
+  BUCK --> R5
+  R5 -- alimenta --> ESP
+
+  TACO -- "2,2k → pin 1 (ánodo LED)" --> OPTO
   OPTO -- "colector → GPIO23<br/>pull-up 10k a 3V3" --> ESP
 
-  R5 -- alimenta --> PRES
-  PRES -- "divisor 989 Ω / 2180 Ω → A3" --> ADS
+  R5 -- "rojo: 5 V · negro: masa" --> PRES
+  PRES -- "verde: señal → 989 Ω → A3<br/>2180 Ω de A3 a masa" --> ADS
   R33 -- alimenta --> NTC
   NTC -- "divisor con 2,2k a GND → A2" --> ADS
   R5 -- "divisor 2,2k / 2,2k → A0" --> ADS
@@ -54,6 +63,8 @@ flowchart LR
 | A2 | Punto medio entre la NTC y la resistencia fija de 2,2k |
 | A3 | Sensor de presión, con divisor de 0,688 |
 
+> **Alimentación:** el positivo de 12 V pasa por un fusible de 1 A y entra en un buck de 5 V / 3 A. Entre IN+ e IN− hay un TVS 1.5KE39A que recorta los picos del alternador (load dump). Del rail de 5 V se alimentan el ESP32, el sensor de presión y la microSD; el 3V3 lo da el regulador del ESP32.
+>
 > El módulo microSD (regulador AMS1117 + 74LVC125) **se alimenta a 5 V**. Lleva un condensador de 47–100 µF junto a él. No se usa el SPI por defecto porque su MOSI es el GPIO23, que es el de las rpm.
 
 ## Cómo funciona

@@ -23,7 +23,7 @@ flowchart LR
     R33(["Rail 3V3 del ESP32"])
     OPTO["PC817<br/>optoacoplador"]
     ADS["ADS1115<br/>ADC 16 bits · I2C 0x48"]
-    ESP["ESP32"]
+    ESP["ESP32 DevKit V1<br/>WROOM-32D"]
     SD["Módulo microSD"]
   end
 
@@ -34,15 +34,16 @@ flowchart LR
   BUCK --> R5
   R5 -- alimenta --> ESP
 
-  TACO -- "2,2k → pin 1 (ánodo LED)" --> OPTO
-  OPTO -- "colector → GPIO23<br/>pull-up 10k a 3V3" --> ESP
+  TACO -- "señal: 2,2k → pin 1<br/>negativo del cuadro → pin 2<br/>1N5408 en paralelo con el LED" --> OPTO
+  OPTO -- "pin 4 → GPIO23 · pull-up 10k a 3V3<br/>pin 3 → masa de la placa" --> ESP
 
   R5 -- "rojo: 5 V · negro: masa" --> PRES
-  PRES -- "verde: señal → 989 Ω → A3<br/>2180 Ω de A3 a masa" --> ADS
+  PRES -- "verde: señal → 989 Ω → A3<br/>2,2k de A3 a masa" --> ADS
   R33 -- alimenta --> NTC
   NTC -- "→ A2 · de A2 a masa:<br/>2,2k ∥ 1 µF" --> ADS
-  R5 -- "divisor 2,2k / 2,2k → A0" --> ADS
-  R33 -- "divisor 2,2k / 2,2k → A1" --> ADS
+  R5 -- "divisor 2,2k / 2,2k → A0<br/>(también a GPIO26)" --> ADS
+  R33 -- "divisor 2,2k / 2,2k → A1<br/>(también a GPIO25)" --> ADS
+  R33 -- alimenta --> ADS
 
   ADS -- "I2C: SDA GPIO14 · SCL GPIO13" --> ESP
   R5 -- alimenta --> SD
@@ -55,15 +56,20 @@ flowchart LR
 | GPIO14 / GPIO13 | ADS1115 SDA / SCL |
 | GPIO23 | Colector del PC817 (pull-up de 10k a 3V3) |
 | GPIO18 / 19 / 21 / 22 | microSD SCK / MISO / MOSI / CS |
+| GPIO26 / GPIO25 | Puntos medios de los divisores de A0 / A1 (cableados, sin uso en el código) |
 
 | ADS1115 | Señal |
 |---|---|
 | A0 | Rail de 5 V ÷ 2 (referencia para la presión) |
 | A1 | Rail de 3V3 ÷ 2 (referencia para la NTC) |
 | A2 | Punto medio entre la NTC (desde 3V3) y 2,2k a masa, con 1 µF en paralelo como filtro |
-| A3 | Sensor de presión, con divisor de 0,688 |
+| A3 | Sensor de presión: 989 Ω en serie y 2,2k a masa (divisor medido: 0,688) |
 
-> **Alimentación:** el positivo de 12 V pasa por un fusible de 1 A y entra en un buck de 5 V / 3 A. Entre IN+ e IN− hay un TVS 1.5KE39A que recorta los picos del alternador (load dump). Del rail de 5 V se alimentan el ESP32, el sensor de presión y la microSD; el 3V3 lo da el regulador del ESP32.
+El ADS1115 se alimenta a **3V3** desde el ESP32, así que ninguna entrada puede pasar de ~3,3 V. Con los divisores, el máximo es 3,1 V en A3 (sensor a 4,5 V) y 2,5 V en A0.
+
+> **Alimentación:** el positivo de 12 V pasa por un fusible de 1 A y entra en un buck de 5 V / 3 A. Entre IN+ e IN− hay un TVS 1.5KE39A que recorta los picos del alternador (load dump). Del rail de 5 V se alimentan el ESP32, el sensor de presión y la microSD; el 3V3 lo da el regulador del ESP32 y alimenta el ADS1115, la NTC y la pull-up del PC817.
+>
+> **Masas:** los sensores van a la masa de la placa (GND del ESP32), no a la del motor. La señal de rpm entra aislada por el PC817: su lado del LED usa la masa del coche (el negativo que viene del cuadro) y su lado del transistor, la de la placa.
 >
 > El módulo microSD (regulador AMS1117 + 74LVC125) **se alimenta a 5 V**. Lleva un condensador de 47–100 µF junto a él. No se usa el SPI por defecto porque su MOSI es el GPIO23, que es el de las rpm.
 

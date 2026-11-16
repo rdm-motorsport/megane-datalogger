@@ -16,7 +16,7 @@ flowchart LR
   end
 
   subgraph PLACA[Placa]
-    FUS["Fusible 1 A"]
+    FUS["Fusible 5 A<br/>(caja de fusibles)"]
     TVS["TVS 1.5KE39A<br/>entre IN+ e IN−"]
     BUCK["Buck 8–50 V → 5 V 3 A"]
     R5(["Rail 5 V"])
@@ -38,11 +38,11 @@ flowchart LR
   OPTO -- "pin 4 → GPIO23 · pull-up 10k a 3V3<br/>pin 3 → masa de la placa" --> ESP
 
   R5 -- "rojo: 5 V · negro: masa" --> PRES
-  PRES -- "verde: señal → 989 Ω → A3<br/>2,2k de A3 a masa" --> ADS
+  PRES -- "verde: señal → 989 Ω → A3<br/>de A3 a masa: 2,2k ∥ 1 µF" --> ADS
   R33 -- alimenta --> NTC
   NTC -- "→ A2 · de A2 a masa:<br/>2,2k ∥ 1 µF" --> ADS
-  R5 -- "divisor 2,2k / 2,2k → A0<br/>(también a GPIO26)" --> ADS
-  R33 -- "divisor 2,2k / 2,2k → A1<br/>(también a GPIO25)" --> ADS
+  R5 -- "divisor 2,2k / 2,2k → A0<br/>100 nF a masa" --> ADS
+  R33 -- "divisor 2,2k / 2,2k → A1<br/>100 nF a masa" --> ADS
   R33 -- alimenta --> ADS
 
   ADS -- "I2C: SDA GPIO14 · SCL GPIO13" --> ESP
@@ -60,18 +60,19 @@ flowchart LR
 | GPIO14 / GPIO13 | ADS1115 SDA / SCL |
 | GPIO23 | Colector del PC817 (pull-up de 10k a 3V3) |
 | GPIO18 / 19 / 21 / 22 | microSD SCK / MISO / MOSI / CS |
-| GPIO26 / GPIO25 | Puntos medios de los divisores de A0 / A1 (cableados, sin uso en el código) |
+
+Del ESP32 solo se usan VIN, GND, 3V3, GPIO13, GPIO14 y GPIO23 (más los cuatro de la microSD).
 
 | ADS1115 | Señal |
 |---|---|
-| A0 | Rail de 5 V ÷ 2 (referencia para la presión) |
-| A1 | Rail de 3V3 ÷ 2 (referencia para la NTC) |
+| A0 | Rail de 5 V ÷ 2, con 100 nF a masa (referencia real del rail para la presión) |
+| A1 | Rail de 3V3 ÷ 2, con 100 nF a masa (referencia real del rail para la NTC) |
 | A2 | Punto medio entre la NTC (desde 3V3) y 2,2k a masa, con 1 µF en paralelo como filtro |
-| A3 | Sensor de presión: 989 Ω en serie y 2,2k a masa (divisor medido: 0,688) |
+| A3 | Sensor de presión: 989 Ω en serie, y 2,2k y 1 µF a masa (divisor medido: 0,688) |
 
 El ADS1115 se alimenta a **3V3** desde el ESP32, así que ninguna entrada puede pasar de ~3,3 V. Con los divisores, el máximo es 3,1 V en A3 (sensor a 4,5 V) y 2,5 V en A0.
 
-> **Alimentación:** el positivo sale de un 12 V bajo llave de la caja de fusibles y el negativo de una masa de carrocería. El positivo pasa por un fusible de 1 A y entra en un buck de 5 V / 3 A. Entre IN+ e IN− hay un TVS 1.5KE39A que recorta los picos del alternador (load dump). Del rail de 5 V se alimentan el ESP32, el sensor de presión y la microSD; los 5 V entran al ESP32 por **VIN**; el 3V3 lo da el regulador del ESP32 y alimenta el ADS1115, la NTC y la pull-up del PC817.
+> **Alimentación:** el positivo sale de un 12 V bajo llave de la caja de fusibles y el negativo de una masa de carrocería. El positivo pasa por un fusible de 5 A en la caja de fusibles y entra en un buck de 5 V / 3 A. Entre IN+ e IN− hay un TVS 1.5KE39A que recorta los picos del alternador (load dump). Del rail de 5 V se alimentan el ESP32, el sensor de presión y la microSD; los 5 V entran al ESP32 por **VIN**; el 3V3 lo da el regulador del ESP32 y alimenta el ADS1115, la NTC y la pull-up del PC817. Entre el 5 V y masa, en la conexión del sensor de presión, hay 200 µF + 100 nF de desacoplo.
 >
 > **Masas:** los sensores van a la masa de la placa (GND del ESP32), no a la del motor. La señal de rpm entra aislada por el PC817: su lado del LED usa la masa del coche (el negativo que viene del cuadro) y su lado del transistor, la de la placa.
 >

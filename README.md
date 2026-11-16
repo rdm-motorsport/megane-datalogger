@@ -12,7 +12,7 @@ flowchart LR
     BAT["12 V del coche"]
     TACO["Señal del cuentavueltas<br/>(ECU → cuadro)"]
     PRES["Sensor de presión<br/>0–100 psi · 0,5–4,5 V"]
-    NTC["Sensor de temperatura<br/>(NTC)"]
+    NTC["Sensor de temperatura<br/>NTC · 2 hilos aislados"]
   end
 
   subgraph PLACA[Placa]
@@ -40,7 +40,7 @@ flowchart LR
   R5 -- "rojo: 5 V · negro: masa" --> PRES
   PRES -- "verde: señal → 989 Ω → A3<br/>2180 Ω de A3 a masa" --> ADS
   R33 -- alimenta --> NTC
-  NTC -- "divisor con 2,2k a GND → A2" --> ADS
+  NTC -- "→ A2 · de A2 a masa:<br/>2,2k ∥ 1 µF" --> ADS
   R5 -- "divisor 2,2k / 2,2k → A0" --> ADS
   R33 -- "divisor 2,2k / 2,2k → A1" --> ADS
 
@@ -60,7 +60,7 @@ flowchart LR
 |---|---|
 | A0 | Rail de 5 V ÷ 2 (referencia para la presión) |
 | A1 | Rail de 3V3 ÷ 2 (referencia para la NTC) |
-| A2 | Punto medio entre la NTC y la resistencia fija de 2,2k |
+| A2 | Punto medio entre la NTC (desde 3V3) y 2,2k a masa, con 1 µF en paralelo como filtro |
 | A3 | Sensor de presión, con divisor de 0,688 |
 
 > **Alimentación:** el positivo de 12 V pasa por un fusible de 1 A y entra en un buck de 5 V / 3 A. Entre IN+ e IN− hay un TVS 1.5KE39A que recorta los picos del alternador (load dump). Del rail de 5 V se alimentan el ESP32, el sensor de presión y la microSD; el 3V3 lo da el regulador del ESP32.

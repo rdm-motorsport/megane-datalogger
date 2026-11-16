@@ -36,6 +36,7 @@
       <value name="MEGANE: Flancos descartados" offset="0" length="2" rangeMin="0" rangeMax="32767"></value>
       <value name="MEGANE: RPM sin filtro" offset="2" length="2" units="rpm" rangeMin="0" rangeMax="8000"></value>
       <value name="MEGANE: Periodo rpm us" offset="4" length="2" conversion="V*10" rangeMin="0" rangeMax="300000"></value>
+      <value name="MEGANE: Estado SD" offset="6" length="2" rangeMin="0" rangeMax="2"></value>
     </frame>
   </frames>
 </RealDashCAN>

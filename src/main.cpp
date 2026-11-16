@@ -4,6 +4,9 @@
 #include <BluetoothSerial.h>
 #include "esp_rom_sys.h"     // esp_rom_delay_us (seguro dentro de la ISR)
 #include "soc/gpio_reg.h"    // GPIO_IN_REG: lectura directa del pin en la ISR
+#include <SPI.h>
+#include <SD.h>
+#include "registro.h"
 
 // ==========================================================
 //  Megane endurance - Presion, temperatura de aceite y rpm
@@ -17,6 +20,15 @@ Adafruit_ADS1115 ads;
 const int PIN_SDA = 14;
 const int PIN_SCL = 13;
 const int PIN_RPM = 23;   // colector del PC817 (pull-up externa de 10k a 3V3)
+
+// Tarjeta microSD por SPI. No se usan los pines SPI por defecto porque el
+// MOSI por defecto es el GPIO23, que es el de rpm.
+// El modulo azul (regulador AMS1117 + 74LVC125) se alimenta a 5 V, no a 3V3.
+const int PIN_SD_SCK  = 18;
+const int PIN_SD_MISO = 19;
+const int PIN_SD_MOSI = 21;
+const int PIN_SD_CS   = 22;
+const uint32_t SD_FRECUENCIA = 10000000;   // 10 MHz: margen con cables largos
 
 // ---------- Reparto de canales del ADS1115 ----------
 const int CH_REF5    = 0;  // A0 - referencia del rail de 5 V
@@ -77,7 +89,9 @@ const uint32_t RPM_CONFIRMAR_US = 10;
 
 // Buffer circular de marcas de tiempo: la interrupcion solo apunta cuando
 // llego cada pulso y todo el calculo se hace en el loop.
-const uint32_t RPM_BUF_N = 64;              // potencia de 2
+const uint32_t RPM_BUF_N = 256;             // potencia de 2. Holgado: una
+                                            // escritura lenta en la SD puede
+                                            // parar el loop ~200 ms
 volatile uint32_t bufPulsos[RPM_BUF_N];
 volatile uint32_t bufCabeza = 0;            // total de pulsos escritos (ISR)
 uint32_t bufCola = 0;                       // total de pulsos leidos (loop)
@@ -102,6 +116,16 @@ void IRAM_ATTR contarPulso() {
 
 float rpm = 0;                // sin filtro (mediana)
 uint32_t periodoMediana = 0;  // us, diagnostico
+
+// ---------- Registro en microSD ----------
+// log_NNNN.csv: una linea por vuelta del loop (~20 Hz) con todas las medidas.
+// pul_NNNN.csv: marca de tiempo (us) de cada pulso de rpm aceptado. Sirve para
+//               depurar el calculo de rpm fuera del coche. Se puede apagar.
+const bool LOG_PULSOS = true;
+SPIClass spiSD(HSPI);
+Registro regDatos;
+Registro regPulsos;
+const unsigned long VOLCADO_MS = 1000;
 
 // ---------- Presion esperada segun regimen (K4M) ----------
 // Rampa hasta ~4000 rpm y meseta en la valvula de descarga.
@@ -174,6 +198,30 @@ void setup() {
   ultimoFlanco = micros();
   attachInterrupt(digitalPinToInterrupt(PIN_RPM), contarPulso, FALLING);
 
+  // ---------- microSD ----------
+  // Si no hay tarjeta, el resto funciona igual.
+  spiSD.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
+  if (SD.begin(PIN_SD_CS, spiSD, SD_FRECUENCIA)) {
+    int sesion = siguienteSesion(SD);
+    char ruta[24];
+    snprintf(ruta, sizeof(ruta), "/log_%04d.csv", sesion);
+    regDatos.abrir(SD, ruta,
+        "ms,presion_bar,temp_c,rpm,rpm_cruda,periodo_us,descartados,"
+        "p_esperada_bar,margen_bar,rail5_v,rail3v3_v,a0_v,a1_v,a2_v,a3_v,"
+        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt");
+    if (LOG_PULSOS) {
+      snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
+      regPulsos.abrir(SD, ruta, "t_us");
+    }
+    if (regDatos.activo()) {
+      Serial.print("SD OK - grabando en "); Serial.println(regDatos.ruta());
+    } else {
+      Serial.println("SD: no se pudo crear el fichero");
+    }
+  } else {
+    Serial.println("SD: no detectada, se sigue sin registro");
+  }
+
   SerialBT.begin("RDM-Motorsport");
   Serial.println("ADS1115 OK");
   Serial.print("Entrada de rpm en GPIO"); Serial.print(PIN_RPM);
@@ -204,6 +252,7 @@ void actualizarRpm() {
   while (bufCola != cabeza) {
     uint32_t t = bufPulsos[bufCola % RPM_BUF_N];
     bufCola++;
+    regPulsos.printf("%lu\n", (unsigned long)t);
     if (hayUltimo) {
       uint32_t p = t - tUltimo;
       if (p < RPM_TIMEOUT_US) {
@@ -256,6 +305,13 @@ void actualizarRpm() {
   else              rpmFilt += ALFA_RPM * (rpm - rpmFilt);
 }
 
+// 0 = sin tarjeta, 1 = grabando, 2 = dejo de grabar por un error
+int16_t estadoSD() {
+  if (regDatos.activo()) return 1;
+  if (regDatos.fallo())  return 2;
+  return 0;
+}
+
 // ==========================================================
 void loop() {
   actualizarRpm();
@@ -303,6 +359,21 @@ void loop() {
   bool margenValido = (rpmFilt > 400);   // sin motor girando no significa nada
   if (!margenValido) margen = 0;
 
+  // ---------- Registro en microSD ----------
+  regDatos.printf("%lu,%.3f,%.2f,%.0f,%.0f,%lu,%lu,%.3f,%.3f,%.4f,%.4f,"
+                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d\n",
+                  millis(), presionFilt, tempFilt, rpmFilt, rpm,
+                  (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
+                  pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
+                  psi, rNTC, temp, SerialBT.hasClient() ? 1 : 0);
+
+  static unsigned long ultimoVolcado = 0;
+  if (millis() - ultimoVolcado > VOLCADO_MS) {
+    ultimoVolcado = millis();
+    regDatos.volcar();
+    regPulsos.volcar();
+  }
+
   // ---------- Envio a RealDash ----------
   float rNTCsend = constrain(rNTC, -10.0f, 320000.0f);
 
@@ -341,7 +412,7 @@ void loop() {
       ponerInt16(datos, 0, (int16_t)(desc & 0x7FFF));            // flancos descartados (acumulado)
       ponerInt16(datos, 2, (int16_t)rpm);                        // rpm sin filtro (mediana)
       ponerInt16(datos, 4, (int16_t)min(periodoMediana / 10, (uint32_t)32767)); // periodo, x10 us
-      ponerInt16(datos, 6, 0);                                   // libre
+      ponerInt16(datos, 6, estadoSD());                          // 0 sin SD, 1 grabando, 2 error
       enviarFrame(3204, datos);
     }
 
@@ -383,6 +454,13 @@ void loop() {
     Serial.print(" bar   Margen: ");
     if (margenValido) { Serial.print(margen, 2); Serial.println(" bar"); }
     else              { Serial.println("(motor parado)"); }
+
+    Serial.print("         SD: ");
+    switch (estadoSD()) {
+      case 1:  Serial.println(regDatos.ruta()); break;
+      case 2:  Serial.println("ERROR de escritura, registro parado"); break;
+      default: Serial.println("sin tarjeta"); break;
+    }
 
     Serial.println("-----------------------------------------------");
   }

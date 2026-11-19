@@ -36,7 +36,21 @@
       <value name="MEGANE: Flancos descartados" offset="0" length="2" rangeMin="0" rangeMax="32767"></value>
       <value name="MEGANE: RPM sin filtro" offset="2" length="2" units="rpm" rangeMin="0" rangeMax="8000"></value>
       <value name="MEGANE: Periodo rpm us" offset="4" length="2" conversion="V*10" rangeMin="0" rangeMax="300000"></value>
-      <value name="MEGANE: Estado SD" offset="6" length="2" rangeMin="0" rangeMax="2"></value>
+      <value name="MEGANE: Estado registro" offset="6" length="2" rangeMin="0" rangeMax="3"></value>
+    </frame>
+
+    <frame id="3205" signed="true" timeout="2000">
+      <value name="MEGANE: GPS velocidad" offset="0" length="2" conversion="V/10" units="km/h" rangeMin="0" rangeMax="250"></value>
+      <value name="MEGANE: G lateral" offset="2" length="2" conversion="V/100" units="g" rangeMin="-2" rangeMax="2"></value>
+      <value name="MEGANE: G longitudinal" offset="4" length="2" conversion="V/100" units="g" rangeMin="-2" rangeMax="2"></value>
+      <value name="MEGANE: Guinada" offset="6" length="2" conversion="V/10" units="deg/s" rangeMin="-100" rangeMax="100"></value>
+    </frame>
+
+    <frame id="3206" signed="true" timeout="3000">
+      <value name="MEGANE: GPS fix" offset="0" length="2" rangeMin="-1" rangeMax="5"></value>
+      <value name="MEGANE: GPS satelites" offset="2" length="2" rangeMin="0" rangeMax="40"></value>
+      <value name="MEGANE: GPS fusion IMU" offset="4" length="2" rangeMin="-1" rangeMax="3"></value>
+      <value name="MEGANE: GPS precision" offset="6" length="2" conversion="V/10" units="m" rangeMin="0" rangeMax="100"></value>
     </frame>
   </frames>
 </RealDashCAN>

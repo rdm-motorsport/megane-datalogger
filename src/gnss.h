@@ -1,0 +1,54 @@
+#pragma once
+// ==========================================================
+//  GPS + IMU por UART (u-blox, pensado para el ZED-F9R)
+//
+//  - Se configura SOLO en RAM: al quitarle la corriente vuelve a su
+//    configuracion de siempre. No se toca la flash del modulo.
+//  - Posicion y velocidad: UBX-NAV-PVT.
+//  - Aceleraciones y giros en ejes del coche, sin gravedad: UBX-ESF-INS
+//    (solo validos cuando la fusion de sensores esta calibrada).
+//  - Estado de la fusion: UBX-ESF-STATUS.
+//  Si no hay modulo conectado, todo lo demas funciona igual.
+// ==========================================================
+#include <Arduino.h>
+#include "registro.h"
+
+struct DatosGnss {
+  bool     conectado = false;   // el modulo respondio al arrancar
+  uint32_t baudios = 0;
+
+  // NAV-PVT
+  uint32_t nPvt = 0;            // mensajes recibidos (contador)
+  uint32_t msPvt = 0;           // millis() del ultimo
+  uint8_t  fix = 0;             // 0 sin fix, 2 2D, 3 3D, 4 GNSS+DR, 1 solo DR
+  uint8_t  sats = 0;
+  double   lat = 0, lon = 0;    // grados
+  float    velKmh = 0;
+  float    rumbo = 0;           // grados, direccion del movimiento
+  float    precisionM = 0;      // precision horizontal estimada
+  uint32_t iTOW = 0;            // ms de la semana GPS (para cruzar con INS)
+  char     hora[24] = "";       // UTC "AAAA-MM-DD hh:mm:ss.s" si es valida
+
+  // ESF-INS (ejes del vehiculo: x hacia delante, y a la derecha, z hacia abajo)
+  uint32_t nIns = 0;
+  bool     insValido = false;
+  float    gLong = 0, gLat = 0, gVert = 0;   // en g, sin gravedad
+  float    giroX = 0, giroY = 0, giroZ = 0;  // grados/s (z = guinada)
+
+  // ESF-STATUS
+  uint8_t  fusion = 255;        // 0 iniciando, 1 fusionando, 2 suspendida, 3 desactivada, 255 sin dato
+};
+
+extern DatosGnss gnss;
+
+// Busca el modulo en el puerto (prueba varias velocidades) y lo configura.
+// Si no hay nada conectado, tarda unos 4 s en rendirse.
+bool iniciarGnss(HardwareSerial& puerto, int pinRx, int pinTx);
+
+// Llamar a menudo (cada pocos ms): lee el puerto y procesa los mensajes.
+void atenderGnss();
+
+// Fichero donde se apunta una linea por cada NAV-PVT (nullptr = no apuntar).
+// completo = false: menos columnas, para la flash interna (cabe ~el doble).
+void registrarGnssEn(Registro* r, bool completo = true);
+const char* cabeceraGnss(bool completo);

@@ -114,10 +114,16 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
    - El **margen** es la presión medida menos la esperada. Si es negativo, hay menos presión de la que debería a ese régimen.
    - Solo es válido con el motor por encima de 400 rpm.
 5. **Envío a RealDash**: por Bluetooth SPP (`RDM-Motorsport`) con el protocolo RealDash CAN. Cada trama lleva un ID y 8 bytes (4 valores int16). La definición está en `dashboard/megane.xml`.
-6. **Registro en microSD** (`src/registro.*`)
-   - Cada arranque crea `log_NNNN.csv`, con una línea por vuelta del loop, y `pul_NNNN.csv`, con la marca de tiempo de cada pulso de rpm, que sirve para depurar.
-   - Las líneas se acumulan en RAM y se escriben en la tarjeta **una vez por segundo**, así que un corte de corriente pierde como mucho un segundo.
-   - Sin tarjeta, todo lo demás funciona igual.
+6. **Registro** (`src/registro.*`, `src/almacen.*`)
+   - Si hay **microSD**, cada arranque crea `log_NNNN.csv`, con una línea por vuelta del loop, y `pul_NNNN.csv`, con la marca de tiempo de cada pulso de rpm, que sirve para depurar.
+   - **Sin microSD**, se graba en la **flash interna del ESP32** (unos 2 MB). Para que quepa más, `log_NNNN.csv` va a 10 Hz y solo con lo principal, y no se graba `pul_`. Con GPS caben unos 25–30 minutos.
+   - Las líneas se acumulan en RAM y se escriben **una vez por segundo**, así que un corte de corriente pierde como mucho un segundo.
+   - Sin almacenamiento, todo lo demás funciona igual.
+7. **GPS e IMU externos** (`src/gnss.*`), opcional
+   - Un u-blox por UART en **GPIO16** (entra del GPS) y **GPIO17** (sale hacia el GPS). Pensado para el **ZED-F9R** (kit C102-F9R), que fusiona GPS e IMU y da los G y la guiñada ya en los ejes del coche.
+   - Al arrancar lo busca a varias velocidades y lo configura **solo en RAM**: al quitarle la corriente vuelve a su configuración de siempre.
+   - Graba `gps_NNNN.csv`, con una línea por posición (10 Hz): posición, velocidad, rumbo, G longitudinal y lateral, guiñada y estado de la fusión. Los G solo valen cuando `ins_valido` = 1.
+   - Si no hay GPS conectado, tarda unos 4 s más en arrancar y sigue sin él.
 
 ### Tramas RealDash
 
@@ -127,7 +133,9 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
 | 3201 | 1 Hz | tensiones crudas A0–A3 (diagnóstico) |
 | 3202 | 1 Hz | resistencia NTC, psi, rail 3V3, temperatura sin filtrar (diagnóstico) |
 | 3203 | ~20 Hz | rpm, margen de presión, presión esperada, margen válido |
-| 3204 | 1 Hz | flancos descartados, rpm sin filtrar, periodo, estado de la SD (diagnóstico) |
+| 3204 | 1 Hz | flancos descartados, rpm sin filtrar, periodo, estado del registro: 0 nada, 1 SD, 2 error, 3 flash (diagnóstico) |
+| 3205 | 5 Hz | GPS: velocidad, G lateral, G longitudinal, guiñada |
+| 3206 | 1 Hz | GPS: fix (−1 = no llegan datos), satélites, fusión de la IMU, precisión (diagnóstico) |
 
 Las tramas de diagnóstico van a 1 Hz porque enviarlo todo a 20 Hz satura el Bluetooth.
 
@@ -145,4 +153,14 @@ Están al principio de `main.cpp` y se midieron en banco:
 Es un proyecto de **PlatformIO** (`esp32dev`, framework Arduino):
 
 - Ábrelo en VS Code con la extensión PlatformIO y usa *Build* / *Upload*. El puerto está en `platformio.ini` (`COM5`).
-- La única librería externa es `Adafruit ADS1X15`; PlatformIO la descarga sola.
+- Las librerías externas son `Adafruit ADS1X15` y `SparkFun u-blox GNSS v3`; PlatformIO las descarga solas.
+- La tabla de particiones es propia (`particiones.csv`): 1,75 MB para el firmware y ~2,1 MB para grabar en la flash.
+
+## Descargar los registros por USB
+
+1. Conecta el portátil al USB del ESP32. No hace falta la llave puesta: el USB alimenta el ESP32.
+2. Cierra el monitor serie de PlatformIO si está abierto.
+3. Doble clic en `tools/descargar.bat` (usa el puerto `COM5`; para otro: `descargar.bat COM7`).
+4. Los ficheros quedan en `registros/AAAAMMDD_HHMMSS/`. Con `--borrar` se borran del datalogger después de bajarlos bien.
+
+Mientras se descarga el datalogger deja de grabar; vuelve a hacerlo al reiniciarlo. Los mismos comandos (`ls`, `get`, `rm`, `rmall`) se pueden escribir a mano en el monitor serie.

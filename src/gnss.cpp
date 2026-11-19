@@ -1,0 +1,156 @@
+#include "gnss.h"
+#include <SparkFun_u-blox_GNSS_v3.h>
+
+DatosGnss gnss;
+
+// Frecuencia de la salida rapida ("priority navigation" del F9R). La
+// navegacion completa del F9R va a 1-2 Hz; las posiciones a esta frecuencia
+// salen de la fusion con la IMU. 10 Hz cabe de sobra en 38400 baudios.
+// Para subir a 20-30 Hz hace falta mas velocidad en el puerto (ver BAUDIOS_OBJETIVO).
+static const uint8_t PRIO_HZ = 10;
+
+// Si se encuentra el modulo a otra velocidad, se intenta pasar a esta (en RAM).
+// 0 = no cambiar la velocidad del puerto.
+static const uint32_t BAUDIOS_OBJETIVO = 0;
+
+static SFE_UBLOX_GNSS_SERIAL modulo;
+static HardwareSerial* puertoGnss = nullptr;
+static Registro* regGnss = nullptr;
+static bool regCompleto = true;
+
+const char* cabeceraGnss(bool completo) {
+  return completo
+    ? "ms,itow_ms,fix,sats,lat,lon,vel_kmh,rumbo_deg,precision_m,"
+      "g_long,g_lat,g_vert,giro_x_dps,giro_y_dps,giro_z_dps,ins_valido,fusion,utc"
+    : "ms,itow_ms,fix,sats,lat,lon,vel_kmh,rumbo_deg,precision_m,"
+      "g_long,g_lat,giro_z_dps,ins_valido,fusion,utc";
+}
+
+void registrarGnssEn(Registro* r, bool completo) { regGnss = r; regCompleto = completo; }
+
+// ---------------------------------------------------------------- callbacks
+static void alRecibirPVT(UBX_NAV_PVT_data_t* d) {
+  gnss.nPvt++;
+  gnss.msPvt = millis();
+  gnss.iTOW = d->iTOW;
+  // fixType: 0 sin fix, 1 solo estima (IMU), 2 2D, 3 3D, 4 GNSS + IMU
+  gnss.fix = d->fixType;
+  gnss.sats = d->numSV;
+  gnss.lat = d->lat * 1e-7;
+  gnss.lon = d->lon * 1e-7;
+  gnss.velKmh = d->gSpeed * 0.0036f;            // mm/s -> km/h
+  gnss.rumbo = d->headMot * 1e-5f;
+  gnss.precisionM = d->hAcc * 0.001f;
+  if (d->valid.bits.validDate && d->valid.bits.validTime) {
+    snprintf(gnss.hora, sizeof(gnss.hora), "%04u-%02u-%02u %02u:%02u:%02u.%01u",
+             d->year, d->month, d->day, d->hour, d->min, d->sec,
+             (unsigned)((d->nano > 0 ? d->nano : 0) / 100000000L));
+  } else {
+    gnss.hora[0] = 0;
+  }
+
+  // Una linea por posicion, con los ultimos datos de la IMU. La hora UTC
+  // solo una vez por segundo (con iTOW se reconstruye la de cada linea).
+  if (regGnss) {
+    static uint8_t ultimoSeg = 255;
+    const char* utc = "";
+    if (gnss.hora[0] && d->sec != ultimoSeg) { utc = gnss.hora; ultimoSeg = d->sec; }
+    if (regCompleto) {
+      regGnss->printf("%lu,%lu,%u,%u,%.7f,%.7f,%.2f,%.1f,%.2f,"
+                      "%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%d,%u,%s\n",
+                      (unsigned long)gnss.msPvt, (unsigned long)gnss.iTOW,
+                      gnss.fix, gnss.sats, gnss.lat, gnss.lon,
+                      gnss.velKmh, gnss.rumbo, gnss.precisionM,
+                      gnss.gLong, gnss.gLat, gnss.gVert,
+                      gnss.giroX, gnss.giroY, gnss.giroZ,
+                      gnss.insValido ? 1 : 0, gnss.fusion, utc);
+    } else {
+      regGnss->printf("%lu,%lu,%u,%u,%.7f,%.7f,%.1f,%.0f,%.1f,%.2f,%.2f,%.1f,%d,%u,%s\n",
+                      (unsigned long)gnss.msPvt, (unsigned long)gnss.iTOW,
+                      gnss.fix, gnss.sats, gnss.lat, gnss.lon,
+                      gnss.velKmh, gnss.rumbo, gnss.precisionM,
+                      gnss.gLong, gnss.gLat, gnss.giroZ,
+                      gnss.insValido ? 1 : 0, gnss.fusion, utc);
+    }
+  }
+}
+
+static void alRecibirINS(UBX_ESF_INS_data_t* d) {
+  const float G = 9.80665f;
+  gnss.nIns++;
+  auto& b = d->bitfield0.bits;
+  gnss.insValido = b.xAccelValid && b.yAccelValid && b.zAngRateValid;
+  gnss.gLong = d->xAccel * 0.01f / G;
+  gnss.gLat  = d->yAccel * 0.01f / G;
+  gnss.gVert = d->zAccel * 0.01f / G;
+  gnss.giroX = d->xAngRate * 0.001f;
+  gnss.giroY = d->yAngRate * 0.001f;
+  gnss.giroZ = d->zAngRate * 0.001f;
+}
+
+static void alRecibirEstado(UBX_ESF_STATUS_data_t* d) {
+  gnss.fusion = d->fusionMode;
+}
+
+// ---------------------------------------------------------------- arranque
+static bool buscar(HardwareSerial& p, int rx, int tx, uint32_t baudios) {
+  p.end();
+  p.begin(baudios, SERIAL_8N1, rx, tx);
+  delay(50);
+  while (p.available()) p.read();
+  // begin() vale si ve cualquier mensaje UBX o cabecera NMEA valida
+  return modulo.begin(p, 700);
+}
+
+bool iniciarGnss(HardwareSerial& p, int rx, int tx) {
+  puertoGnss = &p;
+  p.setRxBufferSize(4096);      // margen para las escrituras lentas en la SD/flash
+
+  const uint32_t candidatos[] = {38400, 115200, 9600, 230400, 460800};
+  uint32_t encontrado = 0;
+  for (uint32_t b : candidatos) {
+    if (buscar(p, rx, tx, b)) { encontrado = b; break; }
+  }
+  if (!encontrado) {
+    p.end();
+    return false;
+  }
+
+  const uint8_t RAM = VAL_LAYER_RAM;    // nada en BBR ni en flash del modulo
+
+  if (BAUDIOS_OBJETIVO && BAUDIOS_OBJETIVO != encontrado) {
+    // No sabemos si el conector va al UART1 o al UART2 del modulo: los dos.
+    modulo.setSerialRate(BAUDIOS_OBJETIVO, COM_PORT_UART1, RAM);
+    modulo.setSerialRate(BAUDIOS_OBJETIVO, COM_PORT_UART2, RAM);
+    delay(100);
+    if (buscar(p, rx, tx, BAUDIOS_OBJETIVO)) encontrado = BAUDIOS_OBJETIVO;
+    else buscar(p, rx, tx, encontrado);           // vuelta atras
+  }
+  gnss.baudios = encontrado;
+
+  // Solo UBX por los dos UART (sin NMEA: ahorra ancho de banda).
+  modulo.setUART1Output(COM_TYPE_UBX, RAM);
+  modulo.setUART2Output(COM_TYPE_UBX, RAM);
+
+  // Mensajes que queremos, en los dos UART. Las funciones *callbackPtr
+  // activan el del UART1; el del UART2 se pone a mano.
+  modulo.setAutoPVTcallbackPtr(&alRecibirPVT, RAM);
+  modulo.setAutoESFINScallbackPtr(&alRecibirINS, RAM);
+  modulo.setAutoESFSTATUScallbackPtr(&alRecibirEstado, RAM);
+  modulo.setVal8(UBLOX_CFG_MSGOUT_UBX_NAV_PVT_UART2, 1, RAM);
+  modulo.setVal8(UBLOX_CFG_MSGOUT_UBX_ESF_INS_UART2, 1, RAM);
+  modulo.setVal8(UBLOX_CFG_MSGOUT_UBX_ESF_STATUS_UART2, 1, RAM);
+
+  // Salida rapida y alineacion automatica de la IMU con el coche.
+  modulo.setVal8(UBLOX_CFG_RATE_NAV_PRIO, PRIO_HZ, RAM);
+  modulo.setVal8(UBLOX_CFG_SFIMU_AUTO_MNTALG_ENA, 1, RAM);
+
+  gnss.conectado = true;
+  return true;
+}
+
+void atenderGnss() {
+  if (!gnss.conectado) return;
+  modulo.checkUblox();
+  modulo.checkCallbacks();
+}

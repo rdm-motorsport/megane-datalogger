@@ -45,6 +45,13 @@ void Registro::volcar() {
   if (ok) f.flush();
 }
 
+void Registro::cerrar() {
+  if (!ok) return;
+  volcar();
+  if (ok) f.close();
+  ok = false;
+}
+
 int siguienteSesion(fs::FS& fs) {
   int maximo = 0;
   fs::File raiz = fs.open("/");

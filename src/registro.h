@@ -19,6 +19,9 @@ public:
   // Escribe el buffer en la tarjeta y actualiza el tamano del fichero.
   void volcar();
 
+  // Vuelca lo pendiente y cierra el fichero (deja de grabar).
+  void cerrar();
+
   bool activo() const { return ok; }
   bool fallo()  const { return error; }
   const char* ruta() const { return ruta_; }

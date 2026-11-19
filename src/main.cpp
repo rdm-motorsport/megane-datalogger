@@ -5,8 +5,9 @@
 #include "esp_rom_sys.h"     // esp_rom_delay_us (seguro dentro de la ISR)
 #include "soc/gpio_reg.h"    // GPIO_IN_REG: lectura directa del pin en la ISR
 #include <SPI.h>
-#include <SD.h>
 #include "registro.h"
+#include "almacen.h"
+#include "gnss.h"
 
 // ==========================================================
 //  Megane endurance - Presion, temperatura de aceite y rpm
@@ -29,6 +30,13 @@ const int PIN_SD_MISO = 19;
 const int PIN_SD_MOSI = 21;
 const int PIN_SD_CS   = 22;
 const uint32_t SD_FRECUENCIA = 10000000;   // 10 MHz: margen con cables largos
+
+// GPS/IMU externo por UART (pensado para el u-blox ZED-F9R / C102-F9R).
+// En la placa actual GPIO16 y GPIO17 estan libres. Solo hacen falta 3 hilos:
+// TxD del GPS -> GPIO16, RxD del GPS <- GPIO17 y GND comun.
+// OJO: el ESP32 admite 3,3 V como maximo en GPIO16.
+const int PIN_GNSS_RX = 16;   // entra lo que envia el GPS
+const int PIN_GNSS_TX = 17;   // sale hacia el GPS
 
 // ---------- Reparto de canales del ADS1115 ----------
 const int CH_REF5    = 0;  // A0 - referencia del rail de 5 V
@@ -117,15 +125,21 @@ void IRAM_ATTR contarPulso() {
 float rpm = 0;                // sin filtro (mediana)
 uint32_t periodoMediana = 0;  // us, diagnostico
 
-// ---------- Registro en microSD ----------
-// log_NNNN.csv: una linea por vuelta del loop (~20 Hz) con todas las medidas.
+// ---------- Registro (microSD o, si no hay, flash interna) ----------
+// log_NNNN.csv: medidas del motor. Con SD, una linea por vuelta del loop
+//               (~20 Hz) con todo; en la flash, a 10 Hz y solo lo principal,
+//               para que quepan ~30 min.
 // pul_NNNN.csv: marca de tiempo (us) de cada pulso de rpm aceptado. Sirve para
-//               depurar el calculo de rpm fuera del coche. Se puede apagar.
+//               depurar el calculo de rpm. Solo con SD.
+// gps_NNNN.csv: una linea por posicion del GPS, con los G y giros de su IMU.
+// Todos llevan la columna ms (millis desde el arranque) para cruzarlos.
 const bool LOG_PULSOS = true;
 SPIClass spiSD(HSPI);
 Registro regDatos;
 Registro regPulsos;
+Registro regGps;
 const unsigned long VOLCADO_MS = 1000;
+bool grabacionDetenida = false;   // al recibir un comando por el puerto serie
 
 // ---------- Presion esperada segun regimen (K4M) ----------
 // Rampa hasta ~4000 rpm y meseta en la valvula de descarga.
@@ -198,28 +212,46 @@ void setup() {
   ultimoFlanco = micros();
   attachInterrupt(digitalPinToInterrupt(PIN_RPM), contarPulso, FALLING);
 
-  // ---------- microSD ----------
-  // Si no hay tarjeta, el resto funciona igual.
+  // ---------- Almacenamiento: microSD o flash interna ----------
   spiSD.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
-  if (SD.begin(PIN_SD_CS, spiSD, SD_FRECUENCIA)) {
-    int sesion = siguienteSesion(SD);
+  Medio medio = iniciarAlmacen(spiSD, PIN_SD_CS, SD_FRECUENCIA);
+
+  // ---------- GPS/IMU (opcional) ----------
+  if (iniciarGnss(Serial2, PIN_GNSS_RX, PIN_GNSS_TX)) {
+    Serial.printf("GPS detectado a %lu baudios en GPIO%d/%d\n",
+                  (unsigned long)gnss.baudios, PIN_GNSS_RX, PIN_GNSS_TX);
+  } else {
+    Serial.println("GPS: no detectado, se sigue sin el");
+  }
+
+  fs::FS* fs = fsActivo();
+  if (fs) {
+    int sesion = siguienteSesion(*fs);
     char ruta[24];
     snprintf(ruta, sizeof(ruta), "/log_%04d.csv", sesion);
-    regDatos.abrir(SD, ruta,
-        "ms,presion_bar,temp_c,rpm,rpm_cruda,periodo_us,descartados,"
-        "p_esperada_bar,margen_bar,rail5_v,rail3v3_v,a0_v,a1_v,a2_v,a3_v,"
-        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt");
-    if (LOG_PULSOS) {
-      snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
-      regPulsos.abrir(SD, ruta, "t_us");
-    }
-    if (regDatos.activo()) {
-      Serial.print("SD OK - grabando en "); Serial.println(regDatos.ruta());
+    if (medio == Medio::SD_CARD) {
+      regDatos.abrir(*fs, ruta,
+          "ms,presion_bar,temp_c,rpm,rpm_cruda,periodo_us,descartados,"
+          "p_esperada_bar,margen_bar,rail5_v,rail3v3_v,a0_v,a1_v,a2_v,a3_v,"
+          "psi_crudo,r_ntc_ohm,temp_cruda_c,bt");
+      if (LOG_PULSOS) {
+        snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
+        regPulsos.abrir(*fs, ruta, "t_us");
+      }
     } else {
-      Serial.println("SD: no se pudo crear el fichero");
+      regDatos.abrir(*fs, ruta,
+          "ms,presion_bar,temp_c,rpm,margen_bar,rail5_v,descartados");
     }
+    if (gnss.conectado) {
+      snprintf(ruta, sizeof(ruta), "/gps_%04d.csv", sesion);
+      bool completo = (medio == Medio::SD_CARD);
+      regGps.abrir(*fs, ruta, cabeceraGnss(completo));
+      registrarGnssEn(&regGps, completo);
+    }
+    Serial.printf("Registro en %s: %s\n", medio == Medio::SD_CARD ? "microSD" : "flash interna",
+                  regDatos.activo() ? regDatos.ruta() : "ERROR al crear el fichero");
   } else {
-    Serial.println("SD: no detectada, se sigue sin registro");
+    Serial.println("Sin almacenamiento: se sigue sin registro");
   }
 
   SerialBT.begin("RDM-Motorsport");
@@ -305,11 +337,21 @@ void actualizarRpm() {
   else              rpmFilt += ALFA_RPM * (rpm - rpmFilt);
 }
 
-// 0 = sin tarjeta, 1 = grabando, 2 = dejo de grabar por un error
+// 0 = sin registro, 1 = grabando en SD, 2 = dejo de grabar por un error
+// (tarjeta o flash llena), 3 = grabando en la flash interna
 int16_t estadoSD() {
-  if (regDatos.activo()) return 1;
+  if (regDatos.activo()) return medioActivo() == Medio::FLASH ? 3 : 1;
   if (regDatos.fallo())  return 2;
   return 0;
+}
+
+// Cierra todos los ficheros (antes de descargarlos por el puerto serie).
+void detenerGrabacion() {
+  grabacionDetenida = true;
+  registrarGnssEn(nullptr);
+  regDatos.cerrar();
+  regPulsos.cerrar();
+  regGps.cerrar();
 }
 
 // ==========================================================
@@ -359,19 +401,30 @@ void loop() {
   bool margenValido = (rpmFilt > 400);   // sin motor girando no significa nada
   if (!margenValido) margen = 0;
 
-  // ---------- Registro en microSD ----------
-  regDatos.printf("%lu,%.3f,%.2f,%.0f,%.0f,%lu,%lu,%.3f,%.3f,%.4f,%.4f,"
-                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d\n",
-                  millis(), presionFilt, tempFilt, rpmFilt, rpm,
-                  (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
-                  pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
-                  psi, rNTC, temp, SerialBT.hasClient() ? 1 : 0);
+  // ---------- Registro ----------
+  if (medioActivo() == Medio::SD_CARD) {
+    regDatos.printf("%lu,%.3f,%.2f,%.0f,%.0f,%lu,%lu,%.3f,%.3f,%.4f,%.4f,"
+                    "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d\n",
+                    millis(), presionFilt, tempFilt, rpmFilt, rpm,
+                    (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
+                    pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
+                    psi, rNTC, temp, SerialBT.hasClient() ? 1 : 0);
+  } else {
+    static bool toca = false;                // flash: 10 Hz, solo lo principal
+    toca = !toca;
+    if (toca) {
+      regDatos.printf("%lu,%.2f,%.1f,%.0f,%.2f,%.3f,%lu\n",
+                      millis(), presionFilt, tempFilt, rpmFilt, margen, v5,
+                      (unsigned long)flancosDescartados);
+    }
+  }
 
   static unsigned long ultimoVolcado = 0;
   if (millis() - ultimoVolcado > VOLCADO_MS) {
     ultimoVolcado = millis();
     regDatos.volcar();
     regPulsos.volcar();
+    regGps.volcar();
   }
 
   // ---------- Envio a RealDash ----------
@@ -416,6 +469,30 @@ void loop() {
       enviarFrame(3204, datos);
     }
 
+    // 3205 - GPS/IMU a 5 Hz (velocidad y G en ejes del coche)
+    static unsigned long ultimoGps = 0;
+    if (gnss.conectado && millis() - ultimoGps > 200) {
+      ultimoGps = millis();
+      bool fresco = millis() - gnss.msPvt < 1000;
+      ponerInt16(datos, 0, (int16_t)(fresco ? gnss.velKmh * 10 : 0));
+      ponerInt16(datos, 2, (int16_t)(gnss.insValido ? gnss.gLat * 100 : 0));
+      ponerInt16(datos, 4, (int16_t)(gnss.insValido ? gnss.gLong * 100 : 0));
+      ponerInt16(datos, 6, (int16_t)(gnss.insValido ? gnss.giroZ * 10 : 0));
+      enviarFrame(3205, datos);
+    }
+
+    // 3206 - estado del GPS a 1 Hz (diagnostico)
+    static unsigned long ultimoGpsDiag = 0;
+    if (gnss.conectado && millis() - ultimoGpsDiag > 1000) {
+      ultimoGpsDiag = millis();
+      bool fresco = millis() - gnss.msPvt < 1000;
+      ponerInt16(datos, 0, fresco ? gnss.fix : -1);           // -1 = no llegan datos
+      ponerInt16(datos, 2, gnss.sats);
+      ponerInt16(datos, 4, gnss.fusion == 255 ? -1 : gnss.fusion);
+      ponerInt16(datos, 6, (int16_t)min(gnss.precisionM * 10, 32000.0f));
+      enviarFrame(3206, datos);
+    }
+
     // 3203 - rpm y margen de presion
     ponerInt16(datos, 0, (int16_t)rpmFilt);
     ponerInt16(datos, 2, (int16_t)(margen * 100));
@@ -455,15 +532,35 @@ void loop() {
     if (margenValido) { Serial.print(margen, 2); Serial.println(" bar"); }
     else              { Serial.println("(motor parado)"); }
 
-    Serial.print("         SD: ");
+    Serial.print("         Registro: ");
     switch (estadoSD()) {
-      case 1:  Serial.println(regDatos.ruta()); break;
-      case 2:  Serial.println("ERROR de escritura, registro parado"); break;
-      default: Serial.println("sin tarjeta"); break;
+      case 1:  Serial.print("SD "); Serial.println(regDatos.ruta()); break;
+      case 3:  Serial.print("flash "); Serial.println(regDatos.ruta()); break;
+      case 2:  Serial.println("ERROR de escritura (llena?), registro parado"); break;
+      default: Serial.println(grabacionDetenida ? "detenido (modo descarga)" : "sin almacenamiento"); break;
+    }
+
+    if (gnss.conectado) {
+      Serial.printf("         GPS: fix %u, %u sat, %.1f km/h, precision %.1f m, "
+                    "fusion %d, PVT %lu, INS %lu\n",
+                    gnss.fix, gnss.sats, gnss.velKmh, gnss.precisionM,
+                    gnss.fusion == 255 ? -1 : gnss.fusion,
+                    (unsigned long)gnss.nPvt, (unsigned long)gnss.nIns);
+      Serial.printf("         IMU: g long %.2f  g lat %.2f  guinada %.1f deg/s  %s\n",
+                    gnss.gLong, gnss.gLat, gnss.giroZ,
+                    gnss.insValido ? "" : "(sin calibrar)");
+    } else {
+      Serial.println("         GPS: no conectado");
     }
 
     Serial.println("-----------------------------------------------");
   }
 
-  delay(30);   // ~20-25 Hz
+  // Espera de ~30 ms (loop a ~20-25 Hz) atendiendo el GPS y los comandos.
+  unsigned long t0 = millis();
+  do {
+    atenderGnss();
+    atenderComandosSerie(detenerGrabacion);
+    delay(1);
+  } while (millis() - t0 < 30);
 }

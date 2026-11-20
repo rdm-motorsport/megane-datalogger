@@ -9,9 +9,10 @@ DatosGnss gnss;
 // Para subir a 20-30 Hz hace falta mas velocidad en el puerto (ver BAUDIOS_OBJETIVO).
 static const uint8_t PRIO_HZ = 10;
 
-// Si se encuentra el modulo a otra velocidad, se intenta pasar a esta (en RAM).
+// Si se encuentra el modulo a otra velocidad, se pasa a esta (en RAM).
+// El manual del C102-F9R pide 115200 en el UART1 para el modo priority navigation.
 // 0 = no cambiar la velocidad del puerto.
-static const uint32_t BAUDIOS_OBJETIVO = 0;
+static const uint32_t BAUDIOS_OBJETIVO = 115200;
 
 static SFE_UBLOX_GNSS_SERIAL modulo;
 static HardwareSerial* puertoGnss = nullptr;
@@ -119,27 +120,27 @@ bool iniciarGnss(HardwareSerial& p, int rx, int tx) {
   const uint8_t RAM = VAL_LAYER_RAM;    // nada en BBR ni en flash del modulo
 
   if (BAUDIOS_OBJETIVO && BAUDIOS_OBJETIVO != encontrado) {
-    // No sabemos si el conector va al UART1 o al UART2 del modulo: los dos.
+    // C102-F9R: los pines TxD/RxD del conector frontal van al UART1 del ZED-F9R
+    // (con NEO_UART_SEL y MCU_UART_SEL al aire). El UART2 va al NEO-D9S: no tocarlo.
     modulo.setSerialRate(BAUDIOS_OBJETIVO, COM_PORT_UART1, RAM);
-    modulo.setSerialRate(BAUDIOS_OBJETIVO, COM_PORT_UART2, RAM);
     delay(100);
     if (buscar(p, rx, tx, BAUDIOS_OBJETIVO)) encontrado = BAUDIOS_OBJETIVO;
     else buscar(p, rx, tx, encontrado);           // vuelta atras
   }
   gnss.baudios = encontrado;
 
-  // Solo UBX por los dos UART (sin NMEA: ahorra ancho de banda).
+  // Solo UBX por el UART1 (sin NMEA: ahorra ancho de banda).
   modulo.setUART1Output(COM_TYPE_UBX, RAM);
-  modulo.setUART2Output(COM_TYPE_UBX, RAM);
 
-  // Mensajes que queremos, en los dos UART. Las funciones *callbackPtr
-  // activan el del UART1; el del UART2 se pone a mano.
+  // Configuracion que recomienda el manual del C102-F9R: sin salida por I2C,
+  // que es donde esta conectado el microcontrolador interno de la placa.
+  modulo.setVal8(UBLOX_CFG_I2COUTPROT_UBX, 0, RAM);
+  modulo.setVal8(UBLOX_CFG_I2COUTPROT_NMEA, 0, RAM);
+
+  // Mensajes que queremos (las funciones *callbackPtr los activan en el UART1).
   modulo.setAutoPVTcallbackPtr(&alRecibirPVT, RAM);
   modulo.setAutoESFINScallbackPtr(&alRecibirINS, RAM);
   modulo.setAutoESFSTATUScallbackPtr(&alRecibirEstado, RAM);
-  modulo.setVal8(UBLOX_CFG_MSGOUT_UBX_NAV_PVT_UART2, 1, RAM);
-  modulo.setVal8(UBLOX_CFG_MSGOUT_UBX_ESF_INS_UART2, 1, RAM);
-  modulo.setVal8(UBLOX_CFG_MSGOUT_UBX_ESF_STATUS_UART2, 1, RAM);
 
   // Salida rapida y alineacion automatica de la IMU con el coche.
   modulo.setVal8(UBLOX_CFG_RATE_NAV_PRIO, PRIO_HZ, RAM);

@@ -115,6 +115,7 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
 6. **Registro** (`src/registro.*`, `src/almacen.*`)
    - Si hay **microSD**, cada arranque crea `log_NNNN.csv`, con una línea por vuelta del loop, y `pul_NNNN.csv`, con la marca de tiempo de cada pulso de rpm, que sirve para depurar.
    - **Sin microSD**, se graba en la **flash interna del ESP32** (unos 2 MB). Para que quepa más, `log_NNNN.csv` va a 10 Hz y solo con lo principal, y no se graba `pul_`. Con GPS caben unos 25–30 minutos.
+   - **Nombres con fecha:** en cuanto el GPS da la hora, los ficheros se renombran a `AAAAMMDD_HHMMSS_log.csv` (y `_gps`, `_pul`), con la hora peninsular a la que se encendió el datalogger, y el ESP32 se pone en hora para que la tarjeta guarde fechas reales. Sin GPS se quedan como `log_NNNN.csv`.
    - Las líneas se acumulan en RAM y se escriben **una vez por segundo**, así que un corte de corriente pierde como mucho un segundo.
    - Sin almacenamiento, todo lo demás funciona igual.
 7. **GPS e IMU externos** (`src/gnss.*`), opcional

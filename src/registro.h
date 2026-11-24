@@ -22,6 +22,9 @@ public:
   // Vuelca lo pendiente y cierra el fichero (deja de grabar).
   void cerrar();
 
+  // Cambia el nombre del fichero sin dejar de grabar. Si falla, sigue con el antiguo.
+  bool renombrar(fs::FS& fs, const char* nueva);
+
   bool activo() const { return ok; }
   bool fallo()  const { return error; }
   const char* ruta() const { return ruta_; }
@@ -33,7 +36,7 @@ private:
   size_t n = 0;
   bool ok = false;       // grabando
   bool error = false;    // dejo de grabar por un error de escritura
-  char ruta_[24] = "";
+  char ruta_[40] = "";
   void escribirBuffer();
 };
 

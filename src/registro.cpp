@@ -52,6 +52,18 @@ void Registro::cerrar() {
   ok = false;
 }
 
+bool Registro::renombrar(fs::FS& fs, const char* nueva) {
+  if (!ok) return false;
+  volcar();
+  if (!ok) return false;
+  f.close();
+  bool hecho = fs.rename(ruta_, nueva);
+  if (hecho) strlcpy(ruta_, nueva, sizeof(ruta_));
+  f = fs.open(ruta_, FILE_APPEND);
+  if (!f) { ok = false; error = true; }
+  return hecho;
+}
+
 int siguienteSesion(fs::FS& fs) {
   int maximo = 0;
   fs::File raiz = fs.open("/");

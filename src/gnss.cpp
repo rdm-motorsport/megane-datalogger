@@ -29,6 +29,16 @@ const char* cabeceraGnss(bool completo) {
 
 void registrarGnssEn(Registro* r, bool completo) { regGnss = r; regCompleto = completo; }
 
+// Dias desde 1970-01-01 (algoritmo de Howard Hinnant, sin depender de la zona horaria)
+static int32_t diasDesde1970(int y, unsigned m, unsigned d) {
+  y -= m <= 2;
+  const int era = (y >= 0 ? y : y - 399) / 400;
+  const unsigned yoe = (unsigned)(y - era * 400);
+  const unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + (int32_t)doe - 719468;
+}
+
 // ---------------------------------------------------------------- callbacks
 static void alRecibirPVT(UBX_NAV_PVT_data_t* d) {
   gnss.nPvt++;
@@ -46,6 +56,12 @@ static void alRecibirPVT(UBX_NAV_PVT_data_t* d) {
     snprintf(gnss.hora, sizeof(gnss.hora), "%04u-%02u-%02u %02u:%02u:%02u.%01u",
              d->year, d->month, d->day, d->hour, d->min, d->sec,
              (unsigned)((d->nano > 0 ? d->nano : 0) / 100000000L));
+    // Hora fiable (resuelta del todo): sirve para poner en hora el ESP32
+    if (d->valid.bits.fullyResolved && d->year >= 2024) {
+      gnss.epochUtc = (uint32_t)diasDesde1970(d->year, d->month, d->day) * 86400UL +
+                      d->hour * 3600UL + d->min * 60UL + d->sec;
+      gnss.msEpoch = gnss.msPvt;
+    }
   } else {
     gnss.hora[0] = 0;
   }
@@ -141,6 +157,9 @@ bool iniciarGnss(HardwareSerial& p, int rx, int tx) {
   modulo.setAutoPVTcallbackPtr(&alRecibirPVT, RAM);
   modulo.setAutoESFINScallbackPtr(&alRecibirINS, RAM);
   modulo.setAutoESFSTATUScallbackPtr(&alRecibirEstado, RAM);
+
+  // Modelo dinamico de coche (es el de fabrica del F9R; se fuerza por si acaso).
+  modulo.setVal8(UBLOX_CFG_NAVSPG_DYNMODEL, DYN_MODEL_AUTOMOTIVE, RAM);
 
   // Salida rapida y alineacion automatica de la IMU con el coche.
   modulo.setVal8(UBLOX_CFG_RATE_NAV_PRIO, PRIO_HZ, RAM);

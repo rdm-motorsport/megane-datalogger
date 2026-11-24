@@ -8,6 +8,8 @@
 #include "registro.h"
 #include "almacen.h"
 #include "gnss.h"
+#include <sys/time.h>
+#include <time.h>
 
 // ==========================================================
 //  Megane endurance - Presion, temperatura de aceite y rpm
@@ -141,6 +143,12 @@ Registro regGps;
 const unsigned long VOLCADO_MS = 1000;
 bool grabacionDetenida = false;   // al recibir un comando por el puerto serie
 
+// Al recibir la hora del GPS, los ficheros pasan de log_NNNN.csv a
+// AAAAMMDD_HHMMSS_log.csv (y _gps, _pul), con la hora peninsular a la que se
+// encendio el datalogger. Si no hay GPS, se quedan con el numero de sesion.
+const char* ZONA_HORARIA = "CET-1CEST,M3.5.0,M10.5.0/3";   // Madrid, con cambio de hora
+bool nombresConFecha = false;
+
 // ---------- Presion esperada segun regimen (K4M) ----------
 // Rampa hasta ~4000 rpm y meseta en la valvula de descarga.
 const float P_MESETA   = 3.9;      // bar, tope de la valvula
@@ -227,7 +235,7 @@ void setup() {
   fs::FS* fs = fsActivo();
   if (fs) {
     int sesion = siguienteSesion(*fs);
-    char ruta[24];
+    char ruta[40];
     snprintf(ruta, sizeof(ruta), "/log_%04d.csv", sesion);
     if (medio == Medio::SD_CARD) {
       regDatos.abrir(*fs, ruta,
@@ -345,6 +353,37 @@ int16_t estadoSD() {
   return 0;
 }
 
+// Pone en hora el ESP32 con el GPS (asi la tarjeta guarda fechas reales) y
+// renombra los ficheros de la sesion con la fecha y hora del arranque.
+void ponerFechaConGps() {
+  if (nombresConFecha || !gnss.epochUtc) return;
+  nombresConFecha = true;                   // una sola vez por sesion, salga como salga
+
+  uint32_t ahora = gnss.epochUtc + (millis() - gnss.msEpoch) / 1000;
+  struct timeval tv = { (time_t)ahora, 0 };
+  settimeofday(&tv, nullptr);
+  setenv("TZ", ZONA_HORARIA, 1);
+  tzset();
+
+  fs::FS* fs = fsActivo();
+  if (!fs || grabacionDetenida) return;
+  time_t arranque = (time_t)(ahora - millis() / 1000);
+  struct tm local;
+  localtime_r(&arranque, &local);
+  char base[20];
+  strftime(base, sizeof(base), "/%Y%m%d_%H%M%S", &local);
+
+  char ruta[40];
+  Registro* regs[] = {&regDatos, &regPulsos, &regGps};
+  const char* sufijos[] = {"_log.csv", "_pul.csv", "_gps.csv"};
+  for (int i = 0; i < 3; i++) {
+    if (!regs[i]->activo()) continue;
+    snprintf(ruta, sizeof(ruta), "%s%s", base, sufijos[i]);
+    if (regs[i]->renombrar(*fs, ruta)) Serial.printf("Renombrado a %s\n", ruta);
+    else Serial.printf("No se pudo renombrar a %s\n", ruta);
+  }
+}
+
 // Cierra todos los ficheros (antes de descargarlos por el puerto serie).
 void detenerGrabacion() {
   grabacionDetenida = true;
@@ -418,6 +457,8 @@ void loop() {
                       (unsigned long)flancosDescartados);
     }
   }
+
+  ponerFechaConGps();
 
   static unsigned long ultimoVolcado = 0;
   if (millis() - ultimoVolcado > VOLCADO_MS) {

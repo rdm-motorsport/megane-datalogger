@@ -28,6 +28,8 @@ struct DatosGnss {
   float    precisionM = 0;      // precision horizontal estimada
   uint32_t iTOW = 0;            // ms de la semana GPS (para cruzar con INS)
   char     hora[24] = "";       // UTC "AAAA-MM-DD hh:mm:ss.s" si es valida
+  uint32_t epochUtc = 0;        // segundos desde 1970 (UTC) de la ultima hora fiable, 0 = aun no hay
+  uint32_t msEpoch = 0;         // millis() en el que se recibio esa hora
 
   // ESF-INS (ejes del vehiculo: x hacia delante, y a la derecha, z hacia abajo)
   uint32_t nIns = 0;

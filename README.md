@@ -120,9 +120,10 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
    - Sin almacenamiento, todo lo demás funciona igual.
 7. **GPS e IMU externos** (`src/gnss.*`), opcional
    - Un u-blox por UART en **GPIO16** (entra del GPS) y **GPIO17** (sale hacia el GPS). Con el C102-F9R: pin 3 (TxD) → GPIO16, pin 2 (RxD) → GPIO17 y pin 13 (GND) → GND del conector frontal de 14 pines, a 3,3 V. **No usar su D-SUB**, que es RS-232. Pensado para el **ZED-F9R** (kit C102-F9R), que fusiona GPS e IMU y da los G y la guiñada ya en los ejes del coche.
-   - Al arrancar lo busca a varias velocidades y lo configura **solo en RAM**: al quitarle la corriente vuelve a su configuración de siempre.
+   - **Solo lectura:** al arrancar escucha a varias velocidades hasta encontrarlo y **no le envía ninguna configuración**. Manda la que tenga guardada en su flash. Tiene que sacar por su UART1, en UBX: NAV-PVT, ESF-INS y ESF-STATUS. Si falta alguno, el monitor serie muestra un `AVISO GPS`.
+   - En `src/gnss.cpp`, `CONFIGURAR_GPS = true` vuelve a aplicar al arrancar una configuración mínima en RAM (red de seguridad, desactivada).
    - Graba `gps_NNNN.csv`, con una línea por posición (10 Hz): posición, velocidad, rumbo, G longitudinal y lateral, guiñada y estado de la fusión. Los G solo valen cuando `ins_valido` = 1.
-   - Si no hay GPS conectado, tarda unos 4 s más en arrancar y sigue sin él.
+   - Si no hay GPS conectado, tarda unos 6 s más en arrancar y sigue sin él.
 
 ### Tramas RealDash
 

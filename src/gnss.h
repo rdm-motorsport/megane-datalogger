@@ -1,13 +1,17 @@
 #pragma once
 // ==========================================================
-//  GPS + IMU por UART (u-blox, pensado para el ZED-F9R)
+//  GPS + IMU por UART (u-blox, pensado para el ZED-F9R del C102-F9R)
 //
-//  - Se configura SOLO en RAM: al quitarle la corriente vuelve a su
-//    configuracion de siempre. No se toca la flash del modulo.
+//  - SOLO LECTURA: no se envia ninguna configuracion al modulo. Manda la
+//    que tenga guardada en su flash (la gestiona Adri). Se busca la
+//    velocidad del puerto escuchando y se decodifican los mensajes UBX.
 //  - Posicion y velocidad: UBX-NAV-PVT.
 //  - Aceleraciones y giros en ejes del coche, sin gravedad: UBX-ESF-INS
 //    (solo validos cuando la fusion de sensores esta calibrada).
 //  - Estado de la fusion: UBX-ESF-STATUS.
+//  - Si falta algun mensaje se avisa (avisoGnss) sin tocar el modulo.
+//  - En gnss.cpp, CONFIGURAR_GPS = true vuelve a aplicar una configuracion
+//    minima en RAM al arrancar (red de seguridad, desactivada).
 //  Si no hay modulo conectado, todo lo demas funciona igual.
 // ==========================================================
 #include <Arduino.h>
@@ -39,16 +43,26 @@ struct DatosGnss {
 
   // ESF-STATUS
   uint8_t  fusion = 255;        // 0 iniciando, 1 fusionando, 2 suspendida, 3 desactivada, 255 sin dato
+  uint32_t nEstado = 0;
+
+  // Diagnostico de lo que llega por el puerto
+  uint32_t nUbx = 0;            // tramas UBX validas (de cualquier tipo)
+  uint32_t nNmea = 0;           // lineas NMEA (se ignoran)
+  uint32_t nErrores = 0;        // tramas UBX con checksum mal
+  uint32_t msInicio = 0;        // millis() al detectar el modulo
 };
 
 extern DatosGnss gnss;
 
-// Busca el modulo en el puerto (prueba varias velocidades) y lo configura.
-// Si no hay nada conectado, tarda unos 4 s en rendirse.
+// Busca el modulo escuchando a varias velocidades (sin enviarle nada).
+// Si no hay nada conectado, tarda unos 6 s en rendirse.
 bool iniciarGnss(HardwareSerial& puerto, int pinRx, int pinTx);
 
 // Llamar a menudo (cada pocos ms): lee el puerto y procesa los mensajes.
 void atenderGnss();
+
+// Texto con lo que falta (por ejemplo "no llega UBX-ESF-INS"), o "" si todo llega.
+const char* avisoGnss();
 
 // Fichero donde se apunta una linea por cada NAV-PVT (nullptr = no apuntar).
 // completo = false: menos columnas, para la flash interna (cabe ~el doble).

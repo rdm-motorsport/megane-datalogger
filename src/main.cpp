@@ -590,6 +590,10 @@ void loop() {
       Serial.printf("         IMU: g long %.2f  g lat %.2f  guinada %.1f deg/s  %s\n",
                     gnss.gLong, gnss.gLat, gnss.giroZ,
                     gnss.insValido ? "" : "(sin calibrar)");
+      const char* aviso = avisoGnss();
+      if (aviso[0]) Serial.printf("         AVISO GPS: %s\n", aviso);
+      if (gnss.nErrores) Serial.printf("         GPS: %lu tramas con checksum mal\n",
+                                       (unsigned long)gnss.nErrores);
     } else {
       Serial.println("         GPS: no conectado");
     }

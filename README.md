@@ -175,7 +175,7 @@ Tiempos por vuelta y comparativa de vueltas a partir de los `_gps.csv` (y `_log.
 
 Qué muestra:
 - **Tabla de vueltas:** tiempo, diferencia con la mejor, parciales, vuelta ideal (suma de los mejores parciales), velocidad máxima, rpm máximas, presión de aceite mínima, margen mínimo y temperatura máxima. Marca las vueltas lentas (¿boxes?) y las que tienen huecos de datos.
-- **Mapa** de la trazada, coloreado por velocidad o por frenada.
+- **Mapa** de la trazada, coloreado por velocidad o por frenada, sobre la foto aérea de Esri (World Imagery). La foto necesita internet; sin conexión se ve la trazada sin fondo.
 - **Gráficas por distancia** de las vueltas elegidas (clic en las filas de la tabla, hasta 6): velocidad, diferencia de tiempo con la referencia (★, por defecto la mejor), G longitudinal y lateral, rpm y presión de aceite. Arrastrar amplía y doble clic vuelve.
 
 Cómo se calcula:

@@ -49,6 +49,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap:
 .panel h2 { font-size: 14px; margin: 0 0 8px; }
 #mapaCaja { position: relative; height: 460px; }
 #mapaCaja canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#atribucion { position: absolute; right: 4px; bottom: 4px; font-size: 10px; color: #fff; background: rgba(0,0,0,0.55);
+              padding: 1px 5px; border-radius: 3px; pointer-events: none; }
 #barraEdicion { display: none; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 #barraEdicion.visible { display: flex; }
 #ayuda { color: var(--tinta2); margin-top: 6px; min-height: 1.4em; }
@@ -86,13 +88,14 @@ td.nota { color: var(--tinta2); text-align: left; font-weight: 400; }
 <main id="principal">
   <section class="panel">
     <h2>Recorrido</h2>
-    <div id="mapaCaja"><canvas id="mapaBase"></canvas><canvas id="mapaEncima"></canvas></div>
+    <div id="mapaCaja"><canvas id="mapaBase"></canvas><canvas id="mapaEncima"></canvas><div id="atribucion" hidden>Imagen © Esri, Maxar, Earthstar Geographics y colaboradores</div></div>
     <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
       <label class="campo">Color (una vuelta)
         <select id="selColor">
           <option value="v">Velocidad</option>
           <option value="gl">Frenada / aceleración</option>
         </select></label>
+      <label class="campo"><input type="checkbox" id="chkFondo" checked> Foto aérea</label>
       <span id="escalaColor" class="chip"></span>
       <span style="flex:1"></span>
       <button id="btnCentrar">Encuadrar</button>
@@ -391,11 +394,58 @@ function rampa(f) {   // secuencial azul, claro -> oscuro (lento -> rapido)
   const pasos = ['#b6d5f8', '#84b9f3', '#519ced', '#257de0', '#1b64be', '#0f4a96', '#0e3d7e'];
   return pasos[Math.max(0, Math.min(pasos.length - 1, Math.round(f * (pasos.length - 1))))];
 }
+// Foto aerea de fondo (teselas de Esri World Imagery; necesita internet, si no hay se ve sin fondo)
+const TESELAS = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';
+const ZMAX = 18, cacheT = new Map();
+const lon2tx = (lon, z) => (lon + 180) / 360 * 2 ** z;
+const lat2ty = (lat, z) => { const r = lat * RAD; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z; };
+const tx2lon = (x, z) => x / 2 ** z * 360 - 180;
+const ty2lat = (y, z) => Math.atan(Math.sinh(Math.PI - 2 * Math.PI * y / 2 ** z)) / RAD;
+function tesela(z, x, y, cargar) {
+  const k = z + '/' + y + '/' + x;
+  let img = cacheT.get(k);
+  if (!img && cargar) {
+    img = new Image();
+    img.onload = programarMapa; img.onerror = () => { img.fallo = true; };
+    img.src = TESELAS + k; cacheT.set(k, img);
+  }
+  return img && img.complete && img.naturalWidth ? img : null;
+}
+function programarMapa() { if (!programarMapa.p) programarMapa.p = requestAnimationFrame(() => { programarMapa.p = 0; dibujarMapa(); }); }
+function dibujarFondo(c) {
+  if (!$('chkFondo').checked) return false;
+  const W = mapaBase.clientWidth, H = mapaBase.clientHeight;
+  const z = Math.max(1, Math.min(ZMAX, Math.round(Math.log2(156543.03 * Math.cos(st.S.lat0 * RAD) * st.vista.esc))));
+  const [la0, lo0] = desproy(...aMetros(0, 0)), [la1, lo1] = desproy(...aMetros(W, H));
+  const x0 = Math.floor(lon2tx(lo0, z)), x1 = Math.floor(lon2tx(lo1, z)), y0 = Math.floor(lat2ty(la0, z)), y1 = Math.floor(lat2ty(la1, z));
+  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 100) return false;
+  let alguna = false;
+  for (let tx = x0; tx <= x1; tx++) for (let ty = y0; ty <= y1; ty++) {
+    const a = proy(ty2lat(ty, z), tx2lon(tx, z)), b = proy(ty2lat(ty + 1, z), tx2lon(tx + 1, z));
+    const [px0, py0] = aPantalla(a[0], a[1]), [px1, py1] = aPantalla(b[0], b[1]);
+    let img = tesela(z, tx, ty, true), sx = 0, sy = 0, lado = 256;
+    for (let k = 1; !img && k <= 4 && z - k >= 1; k++) {     // mientras carga, la de menos zoom ampliada
+      img = tesela(z - k, tx >> k, ty >> k, false);
+      lado = 256 / 2 ** k; sx = (tx - ((tx >> k) << k)) * lado; sy = (ty - ((ty >> k) << k)) * lado;
+    }
+    if (!img) continue;
+    c.drawImage(img, sx, sy, lado, lado, px0, py0, px1 - px0 + 0.5, py1 - py0 + 0.5);
+    alguna = true;
+  }
+  if (alguna) { c.fillStyle = 'rgba(0,0,0,0.25)'; c.fillRect(0, 0, W, H); }
+  return alguna;
+}
+function trazo(c, ancho, pintar) {   // linea con un halo oscuro debajo para que se lea sobre la foto
+  if (st.fondo) { c.save(); c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = ancho + 2.5; pintar(true); c.restore(); }
+  c.lineWidth = ancho; pintar(false);
+}
 function dibujarMapa() {
   const S = st.S; if (!S || !st.vista) return;
   const c = prepCanvas(mapaBase);
+  st.fondo = dibujarFondo(c);
+  $('atribucion').hidden = !st.fondo;
   // toda la sesion en gris
-  c.strokeStyle = css('--pista'); c.lineWidth = 1.5; c.lineJoin = 'round'; c.beginPath();
+  c.strokeStyle = st.fondo ? 'rgba(255,255,255,0.5)' : css('--pista'); c.lineWidth = 1.5; c.lineJoin = 'round'; c.beginPath();
   for (let i = 0; i < S.n; i++) { const [px, py] = aPantalla(S.x[i], S.y[i]);
     if (i && S.t[i] - S.t[i - 1] > HUECO_MAX_MS) c.moveTo(px, py); else i ? c.lineTo(px, py) : c.moveTo(px, py); }
   c.stroke();
@@ -413,17 +463,19 @@ function dibujarMapa() {
       let f = (val[i] - lo) / ((hi - lo) || 1);
       if (modo === 'gl') f = val[i] < -0.05 ? Math.min(1, -val[i] / 1.0) : 0;   // solo frenada, mas oscuro = mas fuerte
       const [ax, ay] = aPantalla(V.x[i], V.y[i]), [bx, by] = aPantalla(V.x[i + 1], V.y[i + 1]);
-      c.strokeStyle = modo === 'gl' && f === 0 ? css('--tinta2') : rampa(f);
-      c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+      const col = modo === 'gl' && f === 0 ? (st.fondo ? '#d9d9d9' : css('--tinta2')) : rampa(f);
+      if (st.fondo) { c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = 5.5; c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke(); c.lineWidth = 3; }
+      c.strokeStyle = col; c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
     }
-    leyenda = modo === 'v' ? `claro ${lo.toFixed(0)} km/h → oscuro ${hi.toFixed(0)} km/h`
-                           : 'gris oscuro: sin frenar · azul claro → oscuro: frenada de 0 a 1 g';
+    leyenda = modo === 'v' ? `azul claro ${lo.toFixed(0)} km/h → oscuro ${hi.toFixed(0)} km/h`
+                           : (st.fondo ? 'gris: sin frenar' : 'gris oscuro: sin frenar') + ' · azul claro → oscuro: frenada de 0 a 1 g';
   } else {
     c.lineWidth = 2; c.lineCap = 'round';
     for (const i of st.sel) {
-      const V = st.vueltas[i]; c.strokeStyle = colorVuelta(i); c.beginPath();
-      V.x.forEach((x, k) => { const [px, py] = aPantalla(x, V.y[k]); k ? c.lineTo(px, py) : c.moveTo(px, py); });
-      c.stroke();
+      const V = st.vueltas[i], col = colorVuelta(i);
+      trazo(c, 2, halo => { if (!halo) c.strokeStyle = col; c.beginPath();
+        V.x.forEach((x, k) => { const [px, py] = aPantalla(x, V.y[k]); k ? c.lineTo(px, py) : c.moveTo(px, py); });
+        c.stroke(); });
     }
     leyenda = st.sel.length ? 'un color por vuelta (ver leyenda abajo)' : '';
   }
@@ -442,8 +494,8 @@ function dibujarMapa() {
         c.beginPath(); c.arc(px, py, 6, 0, 2 * Math.PI); c.fillStyle = css('--panel'); c.fill(); c.lineWidth = 2; c.stroke();
       }
     };
-    if (C.meta) pintar(C.meta, css('--meta'), 'Meta');
-    (C.parciales || []).forEach((p, i) => pintar(p, css('--parcial'), p.nombre || 'P' + (i + 1)));
+    if (C.meta) pintar(C.meta, st.fondo ? '#ffffff' : css('--meta'), 'Meta');
+    (C.parciales || []).forEach((p, i) => pintar(p, st.fondo ? '#d6ccff' : css('--parcial'), p.nombre || 'P' + (i + 1)));
   }
   dibujarEncima();
 }
@@ -609,7 +661,7 @@ function dibujarGrafica(g) {
     const V = st.vueltas[i], Y = V[g.k]; if (!V.X || !Y) continue;
     for (let k = 0; k < V.X.length; k++) if (V.X[k] >= x0 && V.X[k] <= x1 && isFinite(Y[k])) { lo = Math.min(lo, Y[k]); hi = Math.max(hi, Y[k]); }
   }
-  c.font = '12px system-ui, sans-serif'; c.fillStyle = ink2; c.textBaseline = 'alphabetic';
+  c.font = '12px system-ui, sans-serif'; c.fillStyle = ink2; c.textBaseline = 'alphabetic'; c.textAlign = 'left';
   c.fillText(`${g.t} (${g.u})`, M.l, 13);
   if (!isFinite(lo)) { c.fillText('sin datos', M.l + 8, M.t + ph / 2); return; }
   if (g.cero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
@@ -740,6 +792,7 @@ function iniciar() {
 $('selSesion').onchange = e => cargarSesion(+e.target.value);
 $('selCircuito').onchange = e => { usarCircuito(e.target.value); recalcular(); };
 $('selColor').onchange = () => dibujarMapa();
+$('chkFondo').onchange = () => dibujarMapa();
 $('btnCentrar').onclick = () => { encuadrar(); dibujarMapa(); };
 $('chkEditar').onchange = e => { st.edit = e.target.checked; $('barraEdicion').classList.toggle('visible', st.edit);
   if (!st.edit) { st.modo = null; st.clicA = null; marcarBotones(); }

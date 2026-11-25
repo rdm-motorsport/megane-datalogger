@@ -114,10 +114,10 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
 5. **Envío a RealDash**: por Bluetooth SPP (`RDM-Motorsport`) con el protocolo RealDash CAN. Cada trama lleva un ID y 8 bytes (4 valores int16). La definición está en `dashboard/megane.xml`.
 6. **Registro** (`src/registro.*`, `src/almacen.*`)
    - Si hay **microSD**, cada arranque crea `log_NNNN.csv`, con una línea por vuelta del loop, y `pul_NNNN.csv`, con la marca de tiempo de cada pulso de rpm, que sirve para depurar.
-   - **Sin microSD**, se graba en la **flash interna del ESP32** (unos 2 MB). Para que quepa más, `log_NNNN.csv` va a 10 Hz y solo con lo principal, y no se graba `pul_`. Con GPS caben unos 25–30 minutos.
+   - **Sin microSD no se graba nada.** La flash interna se deja entera para el firmware.
    - **Nombres con fecha:** en cuanto el GPS da la hora, los ficheros se renombran a `AAAAMMDD_HHMMSS_log.csv` (y `_gps`, `_pul`), con la hora peninsular a la que se encendió el datalogger, y el ESP32 se pone en hora para que la tarjeta guarde fechas reales. Sin GPS se quedan como `log_NNNN.csv`.
    - Las líneas se acumulan en RAM y se escriben **una vez por segundo**, así que un corte de corriente pierde como mucho un segundo.
-   - Sin almacenamiento, todo lo demás funciona igual.
+   - Sin tarjeta, todo lo demás funciona igual.
 7. **GPS e IMU externos** (`src/gnss.*`), opcional
    - Un u-blox por UART en **GPIO16** (entra del GPS) y **GPIO17** (sale hacia el GPS). Con el C102-F9R: pin 3 (TxD) → GPIO16, pin 2 (RxD) → GPIO17 y pin 13 (GND) → GND del conector frontal de 14 pines, a 3,3 V. **No usar su D-SUB**, que es RS-232. Pensado para el **ZED-F9R** (kit C102-F9R), que fusiona GPS e IMU y da los G y la guiñada ya en los ejes del coche.
    - **Solo lectura:** al arrancar escucha a varias velocidades hasta encontrarlo y **no le envía ninguna configuración**. Manda la que tenga guardada en su flash. Tiene que sacar por su UART1, en UBX: NAV-PVT, ESF-INS y ESF-STATUS. Si falta alguno, el monitor serie muestra un `AVISO GPS`.
@@ -133,11 +133,11 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
 | 3201 | 1 Hz | tensiones crudas A0–A3 (diagnóstico) |
 | 3202 | 1 Hz | resistencia NTC, psi, rail 3V3, temperatura sin filtrar (diagnóstico) |
 | 3203 | ~20 Hz | rpm, margen de presión, presión esperada, margen válido |
-| 3204 | 1 Hz | flancos descartados, rpm sin filtrar, periodo, estado del registro: 0 nada, 1 SD, 2 error, 3 flash (diagnóstico) |
+| 3204 | 1 Hz | flancos descartados, rpm sin filtrar, periodo, estado del registro: 0 nada, 1 SD, 2 error (diagnóstico) |
 | 3205 | 5 Hz | GPS: velocidad, G lateral, G longitudinal, guiñada |
 | 3206 | 1 Hz | GPS: fix (−1 = no llegan datos), satélites, fusión de la IMU, precisión (diagnóstico) |
 
-Las tramas de diagnóstico van a 1 Hz porque enviarlo todo a 20 Hz satura el Bluetooth.
+Las tramas de diagnóstico van a 1 Hz porque enviarlo todo a 20 Hz satura el Bluetooth. Las tramas de cada ciclo se mandan juntas en una sola escritura.
 
 ## Calibración
 
@@ -154,7 +154,7 @@ Es un proyecto de **PlatformIO** (`esp32dev`, framework Arduino):
 
 - Ábrelo en VS Code con la extensión PlatformIO y usa *Build* / *Upload*. El puerto está en `platformio.ini` (`COM5`).
 - Las librerías externas son `Adafruit ADS1X15` y `SparkFun u-blox GNSS v3`; PlatformIO las descarga solas.
-- La tabla de particiones es propia (`particiones.csv`): 1,75 MB para el firmware y ~2,1 MB para grabar en la flash.
+- La tabla de particiones es propia (`particiones.csv`): ~3,9 MB para el firmware. No se reserva flash para registros (van a la microSD).
 
 ## Descargar los registros por USB
 

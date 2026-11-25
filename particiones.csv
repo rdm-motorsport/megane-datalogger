@@ -1,9 +1,9 @@
 # Particiones del datalogger (flash de 4 MB del ESP32 DevKit V1).
-# app0: firmware, hasta 1,75 MB (ocupa ~1,25 MB con Bluetooth y el GPS).
-# spiffs: LittleFS para registrar en la flash interna cuando no hay microSD (~2,1 MB).
+# app0: firmware, hasta 3,875 MB (ocupa ~1,2 MB con Bluetooth y el GPS; con
+#       WiFi y HTTPS, ~1,8 MB). Los registros van solo a la microSD: ya no se
+#       reserva flash para grabar.
 # Name,   Type, SubType, Offset,   Size,     Flags
 nvs,      data, nvs,     0x9000,   0x5000,
 otadata,  data, ota,     0xe000,   0x2000,
-app0,     app,  ota_0,   0x10000,  0x1C0000,
-spiffs,   data, spiffs,  0x1D0000, 0x220000,
+app0,     app,  ota_0,   0x10000,  0x3E0000,
 coredump, data, coredump,0x3F0000, 0x10000,

@@ -65,6 +65,5 @@ void atenderGnss();
 const char* avisoGnss();
 
 // Fichero donde se apunta una linea por cada NAV-PVT (nullptr = no apuntar).
-// completo = false: menos columnas, para la flash interna (cabe ~el doble).
-void registrarGnssEn(Registro* r, bool completo = true);
-const char* cabeceraGnss(bool completo);
+void registrarGnssEn(Registro* r);
+const char* cabeceraGnss();

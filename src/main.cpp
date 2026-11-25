@@ -127,12 +127,10 @@ void IRAM_ATTR contarPulso() {
 float rpm = 0;                // sin filtro (mediana)
 uint32_t periodoMediana = 0;  // us, diagnostico
 
-// ---------- Registro (microSD o, si no hay, flash interna) ----------
-// log_NNNN.csv: medidas del motor. Con SD, una linea por vuelta del loop
-//               (~20 Hz) con todo; en la flash, a 10 Hz y solo lo principal,
-//               para que quepan ~30 min.
+// ---------- Registro en microSD (sin tarjeta no se graba nada) ----------
+// log_NNNN.csv: medidas del motor, una linea por vuelta del loop (~20 Hz).
 // pul_NNNN.csv: marca de tiempo (us) de cada pulso de rpm aceptado. Sirve para
-//               depurar el calculo de rpm. Solo con SD.
+//               depurar el calculo de rpm.
 // gps_NNNN.csv: una linea por posicion del GPS, con los G y giros de su IMU.
 // Todos llevan la columna ms (millis desde el arranque) para cruzarlos.
 const bool LOG_PULSOS = true;
@@ -193,11 +191,24 @@ void ponerInt16(byte* buf, int idx, int16_t v) {
   buf[idx + 1] = (v >> 8) & 0xFF;
 }
 
+// Las tramas de cada vuelta del loop se juntan y se mandan en UNA sola
+// escritura (enviarTramas). Muchas escrituras pequenas saturan el SPP
+// ("Write Congested") aunque el volumen sea minimo (~1 KB/s).
+byte bufTx[16 * 8];
+size_t nTx = 0;
+
 void enviarFrame(unsigned long id, const byte* datos) {
+  if (nTx + 16 > sizeof(bufTx)) return;
   const byte tag[4] = {0x44, 0x33, 0x22, 0x11};
-  SerialBT.write(tag, 4);
-  SerialBT.write((const byte*)&id, 4);
-  SerialBT.write(datos, 8);
+  memcpy(bufTx + nTx, tag, 4);
+  memcpy(bufTx + nTx + 4, &id, 4);
+  memcpy(bufTx + nTx + 8, datos, 8);
+  nTx += 16;
+}
+
+void enviarTramas() {
+  if (nTx) SerialBT.write(bufTx, nTx);
+  nTx = 0;
 }
 
 // ==========================================================
@@ -220,7 +231,7 @@ void setup() {
   ultimoFlanco = micros();
   attachInterrupt(digitalPinToInterrupt(PIN_RPM), contarPulso, FALLING);
 
-  // ---------- Almacenamiento: microSD o flash interna ----------
+  // ---------- Almacenamiento: microSD ----------
   spiSD.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
   Medio medio = iniciarAlmacen(spiSD, PIN_SD_CS, SD_FRECUENCIA);
 
@@ -237,29 +248,23 @@ void setup() {
     int sesion = siguienteSesion(*fs);
     char ruta[40];
     snprintf(ruta, sizeof(ruta), "/log_%04d.csv", sesion);
-    if (medio == Medio::SD_CARD) {
-      regDatos.abrir(*fs, ruta,
-          "ms,presion_bar,temp_c,rpm,rpm_cruda,periodo_us,descartados,"
-          "p_esperada_bar,margen_bar,rail5_v,rail3v3_v,a0_v,a1_v,a2_v,a3_v,"
-          "psi_crudo,r_ntc_ohm,temp_cruda_c,bt");
-      if (LOG_PULSOS) {
-        snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
-        regPulsos.abrir(*fs, ruta, "t_us");
-      }
-    } else {
-      regDatos.abrir(*fs, ruta,
-          "ms,presion_bar,temp_c,rpm,margen_bar,rail5_v,descartados");
+    regDatos.abrir(*fs, ruta,
+        "ms,presion_bar,temp_c,rpm,rpm_cruda,periodo_us,descartados,"
+        "p_esperada_bar,margen_bar,rail5_v,rail3v3_v,a0_v,a1_v,a2_v,a3_v,"
+        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt");
+    if (LOG_PULSOS) {
+      snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
+      regPulsos.abrir(*fs, ruta, "t_us");
     }
     if (gnss.conectado) {
       snprintf(ruta, sizeof(ruta), "/gps_%04d.csv", sesion);
-      bool completo = (medio == Medio::SD_CARD);
-      regGps.abrir(*fs, ruta, cabeceraGnss(completo));
-      registrarGnssEn(&regGps, completo);
+      regGps.abrir(*fs, ruta, cabeceraGnss());
+      registrarGnssEn(&regGps);
     }
-    Serial.printf("Registro en %s: %s\n", medio == Medio::SD_CARD ? "microSD" : "flash interna",
+    Serial.printf("Registro en microSD: %s\n",
                   regDatos.activo() ? regDatos.ruta() : "ERROR al crear el fichero");
   } else {
-    Serial.println("Sin almacenamiento: se sigue sin registro");
+    Serial.println("Sin microSD: se sigue sin registro");
   }
 
   SerialBT.begin("RDM-Motorsport");
@@ -346,9 +351,9 @@ void actualizarRpm() {
 }
 
 // 0 = sin registro, 1 = grabando en SD, 2 = dejo de grabar por un error
-// (tarjeta o flash llena), 3 = grabando en la flash interna
+// (tarjeta llena o fallo de escritura)
 int16_t estadoSD() {
-  if (regDatos.activo()) return medioActivo() == Medio::FLASH ? 3 : 1;
+  if (regDatos.activo()) return 1;
   if (regDatos.fallo())  return 2;
   return 0;
 }
@@ -441,22 +446,12 @@ void loop() {
   if (!margenValido) margen = 0;
 
   // ---------- Registro ----------
-  if (medioActivo() == Medio::SD_CARD) {
-    regDatos.printf("%lu,%.3f,%.2f,%.0f,%.0f,%lu,%lu,%.3f,%.3f,%.4f,%.4f,"
-                    "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d\n",
-                    millis(), presionFilt, tempFilt, rpmFilt, rpm,
-                    (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
-                    pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
-                    psi, rNTC, temp, SerialBT.hasClient() ? 1 : 0);
-  } else {
-    static bool toca = false;                // flash: 10 Hz, solo lo principal
-    toca = !toca;
-    if (toca) {
-      regDatos.printf("%lu,%.2f,%.1f,%.0f,%.2f,%.3f,%lu\n",
-                      millis(), presionFilt, tempFilt, rpmFilt, margen, v5,
-                      (unsigned long)flancosDescartados);
-    }
-  }
+  regDatos.printf("%lu,%.3f,%.2f,%.0f,%.0f,%lu,%lu,%.3f,%.3f,%.4f,%.4f,"
+                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d\n",
+                  millis(), presionFilt, tempFilt, rpmFilt, rpm,
+                  (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
+                  pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
+                  psi, rNTC, temp, SerialBT.hasClient() ? 1 : 0);
 
   ponerFechaConGps();
 
@@ -540,6 +535,7 @@ void loop() {
     ponerInt16(datos, 4, (int16_t)(pEsperada * 100));
     ponerInt16(datos, 6, (int16_t)(margenValido ? 1 : 0));
     enviarFrame(3203, datos);
+    enviarTramas();
   }
 
   // ---------- Monitor serie (1 vez por segundo) ----------
@@ -576,9 +572,8 @@ void loop() {
     Serial.print("         Registro: ");
     switch (estadoSD()) {
       case 1:  Serial.print("SD "); Serial.println(regDatos.ruta()); break;
-      case 3:  Serial.print("flash "); Serial.println(regDatos.ruta()); break;
       case 2:  Serial.println("ERROR de escritura (llena?), registro parado"); break;
-      default: Serial.println(grabacionDetenida ? "detenido (modo descarga)" : "sin almacenamiento"); break;
+      default: Serial.println(grabacionDetenida ? "detenido (modo descarga)" : "sin microSD"); break;
     }
 
     if (gnss.conectado) {

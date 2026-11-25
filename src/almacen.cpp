@@ -1,34 +1,22 @@
 #include "almacen.h"
 #include <SD.h>
-#include <LittleFS.h>
 
 static Medio medio = Medio::NINGUNO;
 
 Medio iniciarAlmacen(SPIClass& spi, int pinCs, uint32_t frecuencia) {
-  if (SD.begin(pinCs, spi, frecuencia)) {
-    medio = Medio::SD_CARD;
-  } else if (LittleFS.begin(true)) {         // true: la formatea la primera vez
-    medio = Medio::FLASH;
-  } else {
-    medio = Medio::NINGUNO;
-  }
+  medio = SD.begin(pinCs, spi, frecuencia) ? Medio::SD_CARD : Medio::NINGUNO;
   return medio;
 }
 
 Medio medioActivo() { return medio; }
 
 fs::FS* fsActivo() {
-  switch (medio) {
-    case Medio::SD_CARD: return &SD;
-    case Medio::FLASH:   return &LittleFS;
-    default:             return nullptr;
-  }
+  return medio == Medio::SD_CARD ? &SD : nullptr;
 }
 
 // ---------------------------------------------------------------- comandos
 static void espacio(uint64_t& total, uint64_t& usado) {
   if (medio == Medio::SD_CARD) { total = SD.totalBytes(); usado = SD.usedBytes(); }
-  else if (medio == Medio::FLASH) { total = LittleFS.totalBytes(); usado = LittleFS.usedBytes(); }
   else { total = usado = 0; }
 }
 
@@ -52,8 +40,7 @@ static void listar() {
   raiz.close();
   uint64_t total, usado;
   espacio(total, usado);
-  Serial.printf("#FINLS %s libre=%llu total=%llu\n",
-                medio == Medio::SD_CARD ? "SD" : "FLASH", total - usado, total);
+  Serial.printf("#FINLS SD libre=%llu total=%llu\n", total - usado, total);
 }
 
 static void enviar(const String& nombre) {

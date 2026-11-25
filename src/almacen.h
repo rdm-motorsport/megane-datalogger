@@ -1,11 +1,10 @@
 #pragma once
 // ==========================================================
-//  Donde se guardan los registros
-//  - microSD si esta montada (sin limite practico).
-//  - Si no, la flash interna del ESP32 (LittleFS, ~2 MB, unos 30 min con
-//    GPS). Se descarga por USB con tools/descargar.py.
+//  Donde se guardan los registros: solo en la microSD.
+//  Sin tarjeta no se graba nada (el resto funciona igual). La flash interna
+//  ya no se usa: ese espacio es para el firmware (WiFi, etc.).
 //
-//  Comandos por el puerto serie (115200, con el monitor o con el script):
+//  Comandos por el puerto serie (115200, con el monitor o con tools/descargar.py):
 //    ls             lista los ficheros y el espacio libre
 //    get <fichero>  envia el fichero (para el script de descarga)
 //    rm <fichero>   borra un fichero
@@ -18,9 +17,8 @@
 #include <FS.h>
 #include <SPI.h>
 
-enum class Medio : uint8_t { NINGUNO = 0, SD_CARD = 1, FLASH = 3 };
+enum class Medio : uint8_t { NINGUNO = 0, SD_CARD = 1 };
 
-// Intenta la SD y, si no hay, la flash interna.
 Medio iniciarAlmacen(SPIClass& spi, int pinCs, uint32_t frecuencia);
 Medio medioActivo();
 fs::FS* fsActivo();

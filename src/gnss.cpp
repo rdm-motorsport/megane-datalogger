@@ -26,17 +26,13 @@ static const uint32_t BAUDIOS_OBJETIVO = 115200;    // solo con CONFIGURAR_GPS
 
 static HardwareSerial* puertoGnss = nullptr;
 static Registro* regGnss = nullptr;
-static bool regCompleto = true;
 
-const char* cabeceraGnss(bool completo) {
-  return completo
-    ? "ms,itow_ms,fix,sats,lat,lon,vel_kmh,rumbo_deg,precision_m,"
-      "g_long,g_lat,g_vert,giro_x_dps,giro_y_dps,giro_z_dps,ins_valido,fusion,utc"
-    : "ms,itow_ms,fix,sats,lat,lon,vel_kmh,rumbo_deg,precision_m,"
-      "g_long,g_lat,giro_z_dps,ins_valido,fusion,utc";
+const char* cabeceraGnss() {
+  return "ms,itow_ms,fix,sats,lat,lon,vel_kmh,rumbo_deg,precision_m,"
+         "g_long,g_lat,g_vert,giro_x_dps,giro_y_dps,giro_z_dps,ins_valido,fusion,utc";
 }
 
-void registrarGnssEn(Registro* r, bool completo) { regGnss = r; regCompleto = completo; }
+void registrarGnssEn(Registro* r) { regGnss = r; }
 
 // Dias desde 1970-01-01 (algoritmo de Howard Hinnant, sin depender de la zona horaria)
 static int32_t diasDesde1970(int y, unsigned m, unsigned d) {
@@ -93,23 +89,14 @@ static void decodificarPVT(const uint8_t* p) {
     static uint8_t ultimoSeg = 255;
     const char* utc = "";
     if (gnss.hora[0] && sec != ultimoSeg) { utc = gnss.hora; ultimoSeg = sec; }
-    if (regCompleto) {
-      regGnss->printf("%lu,%lu,%u,%u,%.7f,%.7f,%.2f,%.1f,%.2f,"
-                      "%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%d,%u,%s\n",
-                      (unsigned long)gnss.msPvt, (unsigned long)gnss.iTOW,
-                      gnss.fix, gnss.sats, gnss.lat, gnss.lon,
-                      gnss.velKmh, gnss.rumbo, gnss.precisionM,
-                      gnss.gLong, gnss.gLat, gnss.gVert,
-                      gnss.giroX, gnss.giroY, gnss.giroZ,
-                      gnss.insValido ? 1 : 0, gnss.fusion, utc);
-    } else {
-      regGnss->printf("%lu,%lu,%u,%u,%.7f,%.7f,%.1f,%.0f,%.1f,%.2f,%.2f,%.1f,%d,%u,%s\n",
-                      (unsigned long)gnss.msPvt, (unsigned long)gnss.iTOW,
-                      gnss.fix, gnss.sats, gnss.lat, gnss.lon,
-                      gnss.velKmh, gnss.rumbo, gnss.precisionM,
-                      gnss.gLong, gnss.gLat, gnss.giroZ,
-                      gnss.insValido ? 1 : 0, gnss.fusion, utc);
-    }
+    regGnss->printf("%lu,%lu,%u,%u,%.7f,%.7f,%.2f,%.1f,%.2f,"
+                    "%.3f,%.3f,%.3f,%.2f,%.2f,%.2f,%d,%u,%s\n",
+                    (unsigned long)gnss.msPvt, (unsigned long)gnss.iTOW,
+                    gnss.fix, gnss.sats, gnss.lat, gnss.lon,
+                    gnss.velKmh, gnss.rumbo, gnss.precisionM,
+                    gnss.gLong, gnss.gLat, gnss.gVert,
+                    gnss.giroX, gnss.giroY, gnss.giroZ,
+                    gnss.insValido ? 1 : 0, gnss.fusion, utc);
   }
 }
 
@@ -245,7 +232,7 @@ static uint32_t configurarEnRam(HardwareSerial& p, int rx, int tx, uint32_t baud
 
 bool iniciarGnss(HardwareSerial& p, int rx, int tx) {
   puertoGnss = &p;
-  p.setRxBufferSize(4096);      // margen para las escrituras lentas en la SD/flash
+  p.setRxBufferSize(4096);      // margen para las escrituras lentas en la SD
 
   // La velocidad mas probable primero (115200 es la que recomienda el manual).
   const uint32_t candidatos[] = {115200, 38400, 230400, 460800, 9600};

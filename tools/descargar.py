@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Descarga por USB los registros del datalogger (microSD o flash interna).
+"""Descarga por USB los registros del datalogger de la microSD.
 
 Uso (desde Windows, con el Python que trae PlatformIO):
     descargar.bat                 -> COM5, guarda en registros\\AAAAMMDD_HHMMSS

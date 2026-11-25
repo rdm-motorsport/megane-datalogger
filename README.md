@@ -164,3 +164,37 @@ Es un proyecto de **PlatformIO** (`esp32dev`, framework Arduino):
 4. Los ficheros quedan en `registros/AAAAMMDD_HHMMSS/`. Con `--borrar` se borran del datalogger después de bajarlos bien.
 
 Mientras se descarga el datalogger deja de grabar; vuelve a hacerlo al reiniciarlo. Los mismos comandos (`ls`, `get`, `rm`, `rmall`) se pueden escribir a mano en el monitor serie.
+
+## Visor de vueltas
+
+Tiempos por vuelta y comparativa de vueltas a partir de los `_gps.csv` (y `_log.csv`), sin internet.
+
+1. Si la tarjeta está en el lector del portátil, copia los `.csv` a una carpeta dentro de `registros/`; si no, bájalos por USB con `tools/descargar.bat`.
+2. Doble clic en `tools/visor.bat`: abre la última carpeta de `registros/` en el navegador. Para otra: `visor.bat registros\20261128_101500`.
+3. Elige la sesión. El circuito se elige solo (el de `circuitos/` cuya meta pasa cerca del recorrido).
+
+Qué muestra:
+- **Tabla de vueltas:** tiempo, diferencia con la mejor, parciales, vuelta ideal (suma de los mejores parciales), velocidad máxima, rpm máximas, presión de aceite mínima, margen mínimo y temperatura máxima. Marca las vueltas lentas (¿boxes?) y las que tienen huecos de datos.
+- **Mapa** de la trazada, coloreado por velocidad o por frenada.
+- **Gráficas por distancia** de las vueltas elegidas (clic en las filas de la tabla, hasta 6): velocidad, diferencia de tiempo con la referencia (★, por defecto la mejor), G longitudinal y lateral, rpm y presión de aceite. Arrastrar amplía y doble clic vuelve.
+
+Cómo se calcula:
+- La meta y cada parcial son una línea definida por dos puntos GPS, uno a cada lado de la pista. Se alarga sola `margen_m` metros por cada lado.
+- El instante del cruce se interpola entre las dos posiciones GPS de alrededor, con un error de ~1–2 centésimas a 10 Hz.
+- Se cuentan los cruces en el sentido en que más se cruza la línea: el mismo fichero vale para correr en cualquiera de los dos sentidos. Los parciales se numeran en el orden en que se pasan.
+- `vuelta_min_s` evita contar dos veces el mismo paso por meta.
+- Si la IMU del GPS aún no está calibrada (`ins_valido` = 0), las G se calculan con la velocidad y el rumbo del GPS.
+
+### Circuitos (`circuitos/*.json`)
+
+```json
+{
+  "nombre": "Kotarr",
+  "vuelta_min_s": 30,
+  "margen_m": 5,
+  "meta": { "a": [41.7913052, -3.5835600], "b": [41.7912982, -3.5834420] },
+  "parciales": [ { "nombre": "P1", "a": [lat, lon], "b": [lat, lon] } ]
+}
+```
+
+Las coordenadas se sacan de Google Maps (clic derecho en cada borde de la pista) o se ponen en el propio visor. Para eso, activa **Editar líneas**, usa **Poner meta** o **Añadir parcial** (dos clics, uno a cada lado de la pista) o arrastra los extremos de las líneas; la rueda del ratón acerca el mapa. Luego pulsa **Guardar circuito** y copia el `.json` descargado a `circuitos/`.

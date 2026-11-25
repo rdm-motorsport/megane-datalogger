@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visor de vueltas</title>
+<!-- Plantilla: tools/visor.py la rellena con los registros y los circuitos.
+     Abierta tal cual, permite cargar los .csv y .json a mano. -->
+<style>
+:root {
+  color-scheme: light;
+  --plano: #f9f9f9; --panel: #ffffff; --tinta: #191919; --tinta2: #666666;
+  --rejilla: #e7e7e7; --eje: #c2c2c2; --borde: rgba(11,11,11,0.10); --pista: #d4d4d4;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17;
+  --meta: #191919; --parcial: #6a4ce2; --mal: #dc3c3d; --bien: #006c10; --fila: #eef4fd;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --plano: #0b0b0b; --panel: #191919; --tinta: #efefef; --tinta2: #9c9c9c;
+    --rejilla: #303030; --eje: #474747; --borde: rgba(255,255,255,0.10); --pista: #3a3a3a;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
+    --meta: #efefef; --parcial: #9887ef; --mal: #eb6263; --bien: #53c556; --fila: #1d2a3d;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --plano: #0b0b0b; --panel: #191919; --tinta: #efefef; --tinta2: #9c9c9c;
+  --rejilla: #303030; --eje: #474747; --borde: rgba(255,255,255,0.10); --pista: #3a3a3a;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23;
+  --meta: #efefef; --parcial: #9887ef; --mal: #eb6263; --bien: #53c556; --fila: #1d2a3d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plano); color: var(--tinta);
+       font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px;
+         background: var(--panel); border-bottom: 1px solid var(--borde); }
+header h1 { font-size: 16px; margin: 0 8px 0 0; }
+label.campo { display: flex; gap: 6px; align-items: center; color: var(--tinta2); }
+select, input, button { font: inherit; color: var(--tinta); background: var(--panel);
+  border: 1px solid var(--borde); border-radius: 6px; padding: 4px 8px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--tinta2); }
+button.activo { border-color: var(--s1); box-shadow: inset 0 0 0 1px var(--s1); }
+.info { color: var(--tinta2); }
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; padding: 12px 16px; }
+@media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--borde); border-radius: 8px; padding: 10px; min-width: 0; }
+.panel h2 { font-size: 14px; margin: 0 0 8px; }
+#mapaCaja { position: relative; height: 460px; }
+#mapaCaja canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; }
+#barraEdicion { display: none; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+#barraEdicion.visible { display: flex; }
+#ayuda { color: var(--tinta2); margin-top: 6px; min-height: 1.4em; }
+.tablaCaja { max-height: 520px; overflow: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 4px 6px; text-align: right; white-space: nowrap; border-bottom: 1px solid var(--borde); }
+th { color: var(--tinta2); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+th:first-child, td:first-child { text-align: left; }
+tbody tr { cursor: pointer; }
+tbody tr:hover { background: var(--fila); }
+tr.sel td { font-weight: 600; }
+td.mejor { color: var(--bien); font-weight: 700; }
+td.nota { color: var(--tinta2); text-align: left; font-weight: 400; }
+.muestra { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+#graficas { grid-column: 1 / -1; }
+#leyenda { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px; color: var(--tinta2); }
+.grafica { position: relative; height: 150px; margin-top: 4px; }
+.grafica canvas { width: 100%; height: 100%; display: block; }
+#vacio { padding: 40px 16px; text-align: center; color: var(--tinta2); }
+.chip { font-size: 12px; color: var(--tinta2); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Visor de vueltas</h1>
+  <label class="campo">Sesión <select id="selSesion"></select></label>
+  <label class="campo">Circuito <select id="selCircuito"></select></label>
+  <span id="resumen" class="info"></span>
+  <span style="flex:1"></span>
+  <label class="campo"><input type="checkbox" id="chkEditar"> Editar líneas</label>
+  <button id="btnCargar" title="Cargar .csv y .json a mano">Cargar ficheros…</button>
+  <input type="file" id="ficheros" multiple accept=".csv,.json" hidden>
+</header>
+<div id="vacio" hidden></div>
+<main id="principal">
+  <section class="panel">
+    <h2>Recorrido</h2>
+    <div id="mapaCaja"><canvas id="mapaBase"></canvas><canvas id="mapaEncima"></canvas></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
+      <label class="campo">Color (una vuelta)
+        <select id="selColor">
+          <option value="v">Velocidad</option>
+          <option value="gl">Frenada / aceleración</option>
+        </select></label>
+      <span id="escalaColor" class="chip"></span>
+      <span style="flex:1"></span>
+      <button id="btnCentrar">Encuadrar</button>
+    </div>
+    <div id="barraEdicion">
+      <button id="btnMeta">Poner meta</button>
+      <button id="btnParcial">Añadir parcial</button>
+      <span id="listaParciales"></span>
+      <label class="campo">Vuelta mín. <input id="inpMin" type="number" min="5" step="1" style="width:64px"> s</label>
+      <button id="btnGuardar">Guardar circuito</button>
+    </div>
+    <div id="ayuda"></div>
+  </section>
+  <section class="panel">
+    <h2>Vueltas <span class="chip">(clic en una fila para compararla; ★ marca la referencia)</span></h2>
+    <div class="tablaCaja"><table id="tabla"></table></div>
+    <div id="notaG" class="chip" style="margin-top:6px"></div>
+  </section>
+  <section class="panel" id="graficas">
+    <h2>Comparativa por distancia <span class="chip">(arrastra para ampliar, doble clic para volver)</span></h2>
+    <div id="leyenda"></div>
+    <div id="listaGraficas"></div>
+  </section>
+</main>
+<script>
+'use strict';
+const EMBEBIDO = /*DATOS*/null/*FIN*/;
+const RT = 6371000, RAD = Math.PI / 180;
+const MAX_SEL = 6;
+const HUECO_MAX_MS = 5000;      // un cruce de linea se acepta aunque falten datos hasta 5 s
+const HUECO_AVISO_MS = 400;     // por encima de esto, la vuelta se marca como imprecisa
+
+const $ = id => document.getElementById(id);
+const st = {
+  ficheros: {}, circuitos: [], sesiones: [], ses: null, S: null, C: null,
+  vueltas: [], ref: -1, sel: [], color: new Map(), cursor: null, xr: null,
+  vista: null, edit: false, modo: null, clicA: null, arrastre: null, carpeta: ''
+};
+
+// ---------------------------------------------------------------- utilidades
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function fmtT(s) {
+  if (!isFinite(s)) return '—';
+  const m = Math.floor(s / 60), r = s - m * 60;
+  return (m ? m + ':' + (r < 10 ? '0' : '') : '') + r.toFixed(2);
+}
+function fmtD(s) { return isFinite(s) ? (s >= 0 ? '+' : '−') + Math.abs(s).toFixed(2) : '—'; }
+function buscar(arr, x) {             // ultimo indice con arr[i] <= x
+  let lo = 0, hi = arr.length - 1;
+  if (x < arr[0]) return -1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (arr[m] <= x) lo = m; else hi = m - 1; }
+  return lo;
+}
+function interp(xs, ys, x) {
+  const n = xs.length; if (!n) return NaN;
+  if (x <= xs[0]) return ys[0];
+  if (x >= xs[n - 1]) return ys[n - 1];
+  const i = buscar(xs, x), dx = xs[i + 1] - xs[i];
+  return dx > 0 ? ys[i] + (ys[i + 1] - ys[i]) * (x - xs[i]) / dx : ys[i];
+}
+function suavizar(a, w) {
+  const n = a.length, o = new Float64Array(n), h = w >> 1;
+  for (let i = 0; i < n; i++) {
+    let s = 0, c = 0;
+    for (let j = Math.max(0, i - h); j <= Math.min(n - 1, i + h); j++) if (isFinite(a[j])) { s += a[j]; c++; }
+    o[i] = c ? s / c : NaN;
+  }
+  return o;
+}
+function prepCanvas(cv) {
+  const r = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * r) || cv.height !== Math.round(h * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }
+  const c = cv.getContext('2d'); c.setTransform(r, 0, 0, r, 0, 0); c.clearRect(0, 0, w, h);
+  return c;
+}
+function marcas(lo, hi, n) {
+  const paso0 = (hi - lo) / n, p = Math.pow(10, Math.floor(Math.log10(paso0))), f = paso0 / p;
+  const paso = (f < 1.5 ? 1 : f < 3 ? 2 : f < 7 ? 5 : 10) * p;
+  const out = []; for (let v = Math.ceil(lo / paso) * paso; v <= hi + paso * 1e-6; v += paso) out.push(+v.toFixed(10));
+  return { out, paso };
+}
+
+// ---------------------------------------------------------------- lectura
+function leerCSV(texto) {
+  const lineas = texto.split(/\r?\n/);
+  const cab = (lineas[0] || '').trim().split(',');
+  const filas = [];
+  for (let i = 1; i < lineas.length; i++) {
+    const l = lineas[i].trim(); if (!l) continue;
+    const v = l.split(','); if (v.length !== cab.length) continue;     // linea cortada
+    filas.push(v);
+  }
+  const idx = {}; cab.forEach((c, i) => idx[c] = i);
+  return {
+    n: filas.length, tiene: c => c in idx,
+    num(c) { const a = new Float64Array(filas.length); const j = idx[c];
+             for (let i = 0; i < filas.length; i++) a[i] = j === undefined ? NaN : parseFloat(filas[i][j]); return a; }
+  };
+}
+function agruparSesiones() {
+  const m = {};
+  for (const nombre of Object.keys(st.ficheros)) {
+    let r = nombre.match(/^(\d{8}_\d{6})_(log|gps)\.csv$/i), id, tipo, etq;
+    if (r) { id = r[1]; tipo = r[2].toLowerCase(); const s = r[1];
+             etq = `${s.slice(6, 8)}/${s.slice(4, 6)}/${s.slice(0, 4)} ${s.slice(9, 11)}:${s.slice(11, 13)}`; }
+    else if ((r = nombre.match(/^(log|gps)_(\d+)\.csv$/i))) { id = 'n' + r[2].padStart(6, '0'); tipo = r[1].toLowerCase(); etq = 'Sesión ' + r[2]; }
+    else continue;
+    (m[id] = m[id] || { id, etq })[tipo] = nombre;
+  }
+  st.sesiones = Object.values(m).sort((a, b) => a.id < b.id ? -1 : 1);
+}
+
+// Proyeccion local en metros (x al este, y al norte) alrededor del origen de la sesion.
+function proy(lat, lon) { const S = st.S; return [(lon - S.lon0) * RAD * RT * S.coslat, (lat - S.lat0) * RAD * RT]; }
+function desproy(x, y) { const S = st.S; return [S.lat0 + y / (RAD * RT), S.lon0 + x / (RAD * RT * S.coslat)]; }
+
+function procesarSesion(ses) {
+  const g = leerCSV(st.ficheros[ses.gps]);
+  const ms = g.num('ms'), itow = g.num('itow_ms'), fix = g.num('fix'), lat = g.num('lat'), lon = g.num('lon');
+  const vel = g.num('vel_kmh'), rumbo = g.num('rumbo_deg'), gl = g.num('g_long'), gt = g.num('g_lat'), insv = g.num('ins_valido');
+  const usarItow = itow.some(v => v > 0);
+  const k = [], t = [];
+  let off = 0, prev = null, tPrev = -Infinity;
+  for (let i = 0; i < g.n; i++) {
+    if (!(fix[i] > 0) || !isFinite(lat[i]) || !isFinite(lon[i]) || (lat[i] === 0 && lon[i] === 0)) continue;
+    let v = usarItow ? itow[i] : ms[i];
+    if (prev !== null && v < prev - 3e8) off += 604800000;      // cambio de semana GPS
+    prev = v; v += off;
+    if (v <= tPrev) continue;
+    k.push(i); t.push(v); tPrev = v;
+  }
+  const n = k.length;
+  if (n < 10) return null;
+  const S = { n, t: Float64Array.from(t), ms: new Float64Array(n), lat: new Float64Array(n), lon: new Float64Array(n),
+              v: new Float64Array(n), gl: new Float64Array(n), gt: new Float64Array(n), x: new Float64Array(n), y: new Float64Array(n),
+              d: new Float64Array(n), rpm: new Float64Array(n).fill(NaN), pres: new Float64Array(n).fill(NaN),
+              temp: new Float64Array(n).fill(NaN), margen: new Float64Array(n).fill(NaN), conLog: false };
+  const rum = new Float64Array(n), glI = new Float64Array(n), gtI = new Float64Array(n), ins = new Uint8Array(n);
+  for (let j = 0; j < n; j++) {
+    const i = k[j];
+    S.ms[j] = ms[i]; S.lat[j] = lat[i]; S.lon[j] = lon[i]; S.v[j] = vel[i]; rum[j] = rumbo[i];
+    glI[j] = gl[i]; gtI[j] = gt[i]; ins[j] = insv[i] === 1 && isFinite(gl[i]) && isFinite(gt[i]) ? 1 : 0;
+  }
+  S.lat0 = S.lat[0]; S.lon0 = S.lon[0]; S.coslat = Math.cos(S.lat0 * RAD);
+  st.S = S;
+  for (let j = 0; j < n; j++) { const p = proy(S.lat[j], S.lon[j]); S.x[j] = p[0]; S.y[j] = p[1];
+    if (j) S.d[j] = S.d[j - 1] + Math.hypot(S.x[j] - S.x[j - 1], S.y[j] - S.y[j - 1]); }
+
+  // G a partir del GPS (para cuando la IMU aun no esta calibrada)
+  const glG = new Float64Array(n), gtG = new Float64Array(n);
+  for (let j = 0; j < n; j++) {
+    const a = Math.max(0, j - 1), b = Math.min(n - 1, j + 1), dt = (S.t[b] - S.t[a]) / 1000;
+    if (dt <= 0 || dt > 1) { glG[j] = gtG[j] = NaN; continue; }
+    glG[j] = (S.v[b] - S.v[a]) / 3.6 / dt / 9.81;
+    const dh = ((rum[b] - rum[a] + 540) % 360) - 180;
+    gtG[j] = S.v[j] > 10 ? (S.v[j] / 3.6) * (dh * RAD / dt) / 9.81 : 0;
+  }
+  const glS = suavizar(glG, 5), gtS = suavizar(gtG, 5);
+  let nIns = 0;
+  for (let j = 0; j < n; j++) {
+    if (ins[j]) { S.gl[j] = glI[j]; S.gt[j] = gtI[j]; nIns++; } else { S.gl[j] = glS[j]; S.gt[j] = gtS[j]; }
+  }
+  S.fracIns = nIns / n;
+
+  // Datos del motor (log), cruzados por el reloj del ESP32 (columna ms de los dos ficheros)
+  if (ses.log) {
+    const L = leerCSV(st.ficheros[ses.log]);
+    const lms = L.num('ms');
+    if (L.n > 1) {
+      S.conLog = true;
+      for (const [col, dst] of [['rpm', 'rpm'], ['presion_bar', 'pres'], ['temp_c', 'temp'], ['margen_bar', 'margen']]) {
+        if (!L.tiene(col)) continue;
+        const ys = L.num(col);
+        for (let j = 0; j < n; j++) {
+          const m = S.ms[j];
+          S[dst][j] = (m < lms[0] || m > lms[L.n - 1]) ? NaN : interp(lms, ys, m);
+        }
+      }
+    }
+  }
+  return S;
+}
+
+// ---------------------------------------------------------------- vueltas
+function lineaXY(l, margen) {
+  const a = proy(l.a[0], l.a[1]), b = proy(l.b[0], l.b[1]);
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+  return { ax: a[0] - ux * margen, ay: a[1] - uy * margen, bx: b[0] + ux * margen, by: b[1] + uy * margen };
+}
+function cruces(l) {
+  const S = st.S, out = [], sx = l.bx - l.ax, sy = l.by - l.ay;
+  for (let i = 0; i < S.n - 1; i++) {
+    const dt = S.t[i + 1] - S.t[i];
+    if (dt > HUECO_MAX_MS) continue;
+    const rx = S.x[i + 1] - S.x[i], ry = S.y[i + 1] - S.y[i];
+    const den = rx * sy - ry * sx; if (!den) continue;
+    const qx = l.ax - S.x[i], qy = l.ay - S.y[i];
+    const u = (qx * sy - qy * sx) / den, w = (qx * ry - qy * rx) / den;
+    if (u >= 0 && u < 1 && w >= 0 && w <= 1) out.push({ t: S.t[i] + u * dt, i, u, signo: Math.sign(den), dt });
+  }
+  return out;
+}
+// Se cuentan los cruces en el sentido en que mas se cruza (sirve para correr en los dos sentidos).
+function filtrarCruces(cs, minMs) {
+  const pos = cs.filter(c => c.signo > 0).length, neg = cs.length - pos;
+  const dom = pos === neg ? (cs[0] ? cs[0].signo : 1) : (pos > neg ? 1 : -1);
+  const out = [];
+  for (const c of cs) if (c.signo === dom && (!out.length || c.t - out[out.length - 1].t >= minMs)) out.push(c);
+  return out;
+}
+function enCruce(arr, c) { return arr[c.i] + (arr[c.i + 1] - arr[c.i]) * c.u; }
+
+function analizar() {
+  const S = st.S, C = st.C;
+  st.vueltas = []; st.sentido = '';
+  if (!S || !C || !C.meta) return;
+  const margen = C.margen_m ?? 5, minMs = (C.vuelta_min_s ?? 30) * 1000;
+  const metas = filtrarCruces(cruces(lineaXY(C.meta, margen)), minMs);
+  const pc = (C.parciales || []).map(p => filtrarCruces(cruces(lineaXY(p, margen)), 3000));
+  const canales = ['t', 'd', 'v', 'gl', 'gt', 'rpm', 'pres', 'temp', 'margen', 'x', 'y'];
+  for (let q = 0; q + 1 < metas.length; q++) {
+    const c0 = metas[q], c1 = metas[q + 1];
+    const V = { num: q + 1, t0: c0.t, tiempo: (c1.t - c0.t) / 1000, impreciso: c0.dt > HUECO_AVISO_MS || c1.dt > HUECO_AVISO_MS };
+    for (const k of canales) V[k] = [enCruce(S[k], c0)];
+    for (let i = c0.i + 1; i <= c1.i; i++) {
+      for (const k of canales) V[k].push(S[k][i]);
+      if (S.t[i] - S.t[i - 1] > HUECO_AVISO_MS) V.hueco = true;     // no afecta al tiempo, solo a las graficas
+    }
+    for (const k of canales) V[k].push(enCruce(S[k], c1));
+    const t0 = V.t[0], d0 = V.d[0];
+    V.t = V.t.map(x => (x - t0) / 1000); V.d = V.d.map(x => x - d0);
+    V.len = V.d[V.d.length - 1];
+    const mx = a => a.reduce((m, x) => isFinite(x) && x > m ? x : m, -Infinity);
+    const mn = a => a.reduce((m, x) => isFinite(x) && x < m ? x : m, Infinity);
+    V.vmax = mx(V.v); V.vmin = mn(V.v); V.rpmMax = mx(V.rpm); V.tempMax = mx(V.temp);
+    V.presMin = mn(V.pres.filter((p, i) => V.rpm[i] > 400));
+    V.margenMin = mn(V.margen.filter((p, i) => V.rpm[i] > 400));
+    V.lenta = V.vmin < 15;
+    // Parciales: el primer cruce de cada linea dentro de la vuelta, ordenados por tiempo
+    if (pc.length) {
+      const ts = [];
+      for (const lista of pc) { const c = lista.find(c => c.t > c0.t && c.t < c1.t); if (!c) { ts.length = 0; break; } ts.push(c.t); }
+      if (ts.length === pc.length) {
+        ts.sort((a, b) => a - b);
+        const bordes = [c0.t, ...ts, c1.t];
+        V.sectores = bordes.slice(1).map((x, i) => (x - bordes[i]) / 1000);
+      }
+    }
+    st.vueltas.push(V);
+  }
+  // Sentido de giro (area con signo de la trazada de una vuelta)
+  const V = st.vueltas[0];
+  if (V) { let a = 0; for (let i = 0; i + 1 < V.x.length; i++) a += V.x[i] * V.y[i + 1] - V.x[i + 1] * V.y[i];
+           st.sentido = a > 0 ? 'antihorario' : 'horario'; }
+}
+function mejorVuelta() {
+  let b = -1;
+  st.vueltas.forEach((V, i) => { if (!V.impreciso && !V.lenta && (b < 0 || V.tiempo < st.vueltas[b].tiempo)) b = i; });
+  if (b < 0) st.vueltas.forEach((V, i) => { if (b < 0 || V.tiempo < st.vueltas[b].tiempo) b = i; });
+  return b;
+}
+// Distancia de cada vuelta escalada a la longitud de la referencia, y diferencia de tiempo con ella.
+function prepararComparativa() {
+  const R = st.vueltas[st.ref]; if (!R) return;
+  for (const i of st.sel) {
+    const V = st.vueltas[i], esc = R.len / (V.len || 1);
+    V.X = V.d.map(d => d * esc);
+    V.delta = V.X.map((x, k) => V.t[k] - interp(R.d, R.t, x));
+  }
+}
+
+// ---------------------------------------------------------------- colores de vuelta
+const SLOTS = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6'];
+function colorVuelta(i) {
+  if (!st.color.has(i)) {
+    const usados = new Set([...st.color.entries()].filter(([k]) => st.sel.includes(k)).map(([, v]) => v));
+    let s = 0; while (usados.has(s) && s < SLOTS.length - 1) s++;
+    for (const [k] of [...st.color.entries()]) if (!st.sel.includes(k)) st.color.delete(k);
+    st.color.set(i, s);
+  }
+  return css(SLOTS[st.color.get(i)]);
+}
+
+// ---------------------------------------------------------------- mapa
+const mapaBase = $('mapaBase'), mapaEncima = $('mapaEncima');
+function encuadrar() {
+  const S = st.S; if (!S) return;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < S.n; i++) { x0 = Math.min(x0, S.x[i]); x1 = Math.max(x1, S.x[i]); y0 = Math.min(y0, S.y[i]); y1 = Math.max(y1, S.y[i]); }
+  const W = mapaBase.clientWidth, H = mapaBase.clientHeight;
+  st.vista = { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, esc: Math.min((W - 40) / Math.max(10, x1 - x0), (H - 40) / Math.max(10, y1 - y0)) };
+}
+function aPantalla(x, y) { const v = st.vista; return [mapaBase.clientWidth / 2 + (x - v.cx) * v.esc, mapaBase.clientHeight / 2 - (y - v.cy) * v.esc]; }
+function aMetros(px, py) { const v = st.vista; return [v.cx + (px - mapaBase.clientWidth / 2) / v.esc, v.cy - (py - mapaBase.clientHeight / 2) / v.esc]; }
+function rampa(f) {   // secuencial azul, claro -> oscuro (lento -> rapido)
+  const pasos = ['#b6d5f8', '#84b9f3', '#519ced', '#257de0', '#1b64be', '#0f4a96', '#0e3d7e'];
+  return pasos[Math.max(0, Math.min(pasos.length - 1, Math.round(f * (pasos.length - 1))))];
+}
+function dibujarMapa() {
+  const S = st.S; if (!S || !st.vista) return;
+  const c = prepCanvas(mapaBase);
+  // toda la sesion en gris
+  c.strokeStyle = css('--pista'); c.lineWidth = 1.5; c.lineJoin = 'round'; c.beginPath();
+  for (let i = 0; i < S.n; i++) { const [px, py] = aPantalla(S.x[i], S.y[i]);
+    if (i && S.t[i] - S.t[i - 1] > HUECO_MAX_MS) c.moveTo(px, py); else i ? c.lineTo(px, py) : c.moveTo(px, py); }
+  c.stroke();
+  // vueltas seleccionadas
+  const modo = $('selColor').value, solo = st.sel.length === 1;
+  let leyenda = '';
+  if (solo) {
+    const V = st.vueltas[st.sel[0]];
+    const val = modo === 'v' ? V.v : V.gl;
+    let lo, hi;
+    if (modo === 'v') { lo = Math.min(...V.v.filter(isFinite)); hi = Math.max(...V.v.filter(isFinite)); }
+    else { lo = -1; hi = 0; }
+    c.lineWidth = 3; c.lineCap = 'round';
+    for (let i = 0; i + 1 < V.x.length; i++) {
+      let f = (val[i] - lo) / ((hi - lo) || 1);
+      if (modo === 'gl') f = val[i] < -0.05 ? Math.min(1, -val[i] / 1.0) : 0;   // solo frenada, mas oscuro = mas fuerte
+      const [ax, ay] = aPantalla(V.x[i], V.y[i]), [bx, by] = aPantalla(V.x[i + 1], V.y[i + 1]);
+      c.strokeStyle = modo === 'gl' && f === 0 ? css('--tinta2') : rampa(f);
+      c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+    }
+    leyenda = modo === 'v' ? `claro ${lo.toFixed(0)} km/h → oscuro ${hi.toFixed(0)} km/h`
+                           : 'gris oscuro: sin frenar · azul claro → oscuro: frenada de 0 a 1 g';
+  } else {
+    c.lineWidth = 2; c.lineCap = 'round';
+    for (const i of st.sel) {
+      const V = st.vueltas[i]; c.strokeStyle = colorVuelta(i); c.beginPath();
+      V.x.forEach((x, k) => { const [px, py] = aPantalla(x, V.y[k]); k ? c.lineTo(px, py) : c.moveTo(px, py); });
+      c.stroke();
+    }
+    leyenda = st.sel.length ? 'un color por vuelta (ver leyenda abajo)' : '';
+  }
+  $('escalaColor').textContent = leyenda;
+  // lineas del circuito
+  const C = st.C;
+  if (C) {
+    const pintar = (l, color, etq) => {
+      const a = proy(l.a[0], l.a[1]), b = proy(l.b[0], l.b[1]);
+      const [ax, ay] = aPantalla(a[0], a[1]), [bx, by] = aPantalla(b[0], b[1]);
+      c.strokeStyle = color; c.lineWidth = 3; c.setLineDash([]);
+      c.beginPath(); c.moveTo(ax, ay); c.lineTo(bx, by); c.stroke();
+      c.fillStyle = color; c.font = '600 12px system-ui, sans-serif';
+      c.fillText(etq, Math.max(ax, bx) + 6, (ay + by) / 2 + 4);
+      if (st.edit) for (const [px, py] of [[ax, ay], [bx, by]]) {
+        c.beginPath(); c.arc(px, py, 6, 0, 2 * Math.PI); c.fillStyle = css('--panel'); c.fill(); c.lineWidth = 2; c.stroke();
+      }
+    };
+    if (C.meta) pintar(C.meta, css('--meta'), 'Meta');
+    (C.parciales || []).forEach((p, i) => pintar(p, css('--parcial'), p.nombre || 'P' + (i + 1)));
+  }
+  dibujarEncima();
+}
+function dibujarEncima() {
+  const c = prepCanvas(mapaEncima);
+  if (st.modo && st.clicA) {
+    const [px, py] = aPantalla(st.clicA[0], st.clicA[1]);
+    c.fillStyle = css('--mal'); c.beginPath(); c.arc(px, py, 5, 0, 2 * Math.PI); c.fill();
+  }
+  if (st.cursor === null) return;
+  for (const i of st.sel) {
+    const V = st.vueltas[i]; if (!V.X) continue;
+    const x = interp(V.X, V.x, st.cursor), y = interp(V.X, V.y, st.cursor);
+    const [px, py] = aPantalla(x, y);
+    c.beginPath(); c.arc(px, py, 6, 0, 2 * Math.PI);
+    c.fillStyle = st.sel.length === 1 ? css('--mal') : colorVuelta(i); c.fill();
+    c.lineWidth = 2; c.strokeStyle = css('--panel'); c.stroke();
+  }
+}
+
+// interaccion con el mapa: rueda = zoom, arrastrar = mover, en edicion se arrastran los extremos
+function extremos() {
+  const out = [], C = st.C; if (!C) return out;
+  if (C.meta) out.push([C.meta, 'a'], [C.meta, 'b']);
+  (C.parciales || []).forEach(p => out.push([p, 'a'], [p, 'b']));
+  return out;
+}
+function posRaton(e) { const r = mapaEncima.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+mapaEncima.addEventListener('wheel', e => {
+  if (!st.vista) return; e.preventDefault();
+  const [px, py] = posRaton(e), [mx, my] = aMetros(px, py), f = Math.exp(-e.deltaY * 0.0015);
+  st.vista.esc *= f; const [nx, ny] = aMetros(px, py); st.vista.cx += mx - nx; st.vista.cy += my - ny;
+  dibujarMapa();
+}, { passive: false });
+mapaEncima.addEventListener('pointerdown', e => {
+  if (!st.vista) return;
+  const [px, py] = posRaton(e);
+  if (st.modo) {                     // poniendo una linea nueva con dos clics
+    const m = desproy(...aMetros(px, py));
+    if (!st.clicA) { st.clicA = aMetros(px, py); st.clicALL = m; ayuda('Ahora el otro lado de la pista.'); dibujarEncima(); return; }
+    const l = { a: st.clicALL, b: m };
+    if (st.modo === 'meta') st.C.meta = l;
+    else st.C.parciales.push({ nombre: 'P' + (st.C.parciales.length + 1), ...l });
+    st.modo = null; st.clicA = null; marcarBotones(); ayuda('');
+    recalcular(); return;
+  }
+  if (st.edit) {
+    for (const [l, k] of extremos()) {
+      const p = proy(l[k][0], l[k][1]), [sx, sy] = aPantalla(p[0], p[1]);
+      if (Math.hypot(sx - px, sy - py) < 10) { st.arrastre = { l, k }; mapaEncima.setPointerCapture(e.pointerId); return; }
+    }
+  }
+  st.arrastre = { pan: true, px, py }; mapaEncima.setPointerCapture(e.pointerId);
+});
+mapaEncima.addEventListener('pointermove', e => {
+  const a = st.arrastre; if (!a) return;
+  const [px, py] = posRaton(e);
+  if (a.pan) { st.vista.cx -= (px - a.px) / st.vista.esc; st.vista.cy += (py - a.py) / st.vista.esc; a.px = px; a.py = py; dibujarMapa(); }
+  else { a.l[a.k] = desproy(...aMetros(px, py)); dibujarMapa(); }
+});
+mapaEncima.addEventListener('pointerup', () => {
+  const a = st.arrastre; st.arrastre = null;
+  if (a && !a.pan) recalcular();
+});
+
+// ---------------------------------------------------------------- tabla
+function pintarTabla() {
+  const V = st.vueltas, tabla = $('tabla');
+  if (!st.C || !st.C.meta) { tabla.innerHTML = '<tr><td class="nota">Sin línea de meta. Activa «Editar líneas» y pulsa «Poner meta».</td></tr>'; return; }
+  if (!V.length) { tabla.innerHTML = '<tr><td class="nota">No se ha completado ninguna vuelta: ¿la meta está bien puesta sobre la trazada?</td></tr>'; return; }
+  const mejor = mejorVuelta(), conLog = st.S.conLog;
+  const nSec = Math.max(0, ...V.map(v => v.sectores ? v.sectores.length : 0));
+  const mejoresSec = [];
+  for (let s = 0; s < nSec; s++) mejoresSec.push(Math.min(...V.filter(v => v.sectores && !v.impreciso).map(v => v.sectores[s])));
+  let h = '<thead><tr><th>Vuelta</th><th>Tiempo</th><th>Dif.</th>';
+  for (let s = 0; s < nSec; s++) h += `<th>S${s + 1}</th>`;
+  h += '<th>V máx</th>' + (conLog ? '<th>rpm máx</th><th>P aceite mín</th><th>Margen mín</th><th>T aceite máx</th>' : '') + '<th></th></tr></thead><tbody>';
+  const tRef = V[mejor].tiempo;
+  V.forEach((v, i) => {
+    const sel = st.sel.includes(i), col = sel ? `<span class="muestra" style="background:${colorVuelta(i)}"></span>` : '<span class="muestra"></span>';
+    const notas = [v.impreciso ? 'tiempo aproximado: faltan datos GPS en la línea' : '', v.hueco ? 'faltan datos a mitad de vuelta' : '', v.lenta ? 'lenta (¿boxes?)' : ''].filter(Boolean).join(', ');
+    h += `<tr data-i="${i}" class="${sel ? 'sel' : ''}"><td>${col}${i === st.ref ? '★ ' : ''}${v.num}</td>`;
+    h += `<td class="${i === mejor ? 'mejor' : ''}">${fmtT(v.tiempo)}</td><td>${i === mejor ? '' : fmtD(v.tiempo - tRef)}</td>`;
+    for (let s = 0; s < nSec; s++) {
+      const x = v.sectores ? v.sectores[s] : NaN;
+      h += `<td class="${x === mejoresSec[s] ? 'mejor' : ''}">${fmtT(x)}</td>`;
+    }
+    h += `<td>${v.vmax.toFixed(0)}</td>`;
+    if (conLog) h += `<td>${isFinite(v.rpmMax) ? v.rpmMax.toFixed(0) : '—'}</td><td>${isFinite(v.presMin) ? v.presMin.toFixed(2) : '—'}</td>` +
+                     `<td style="color:${v.margenMin < 0 ? 'var(--mal)' : 'inherit'}">${isFinite(v.margenMin) ? v.margenMin.toFixed(2) : '—'}</td>` +
+                     `<td>${isFinite(v.tempMax) ? v.tempMax.toFixed(0) : '—'}</td>`;
+    h += `<td class="nota">${notas}</td></tr>`;
+  });
+  if (nSec && mejoresSec.every(isFinite)) {
+    const ideal = mejoresSec.reduce((a, b) => a + b, 0);
+    h += `<tr><td class="nota">Ideal</td><td>${fmtT(ideal)}</td><td>${fmtD(ideal - tRef)}</td>` +
+         mejoresSec.map(x => `<td>${fmtT(x)}</td>`).join('') + `<td colspan="${conLog ? 6 : 2}" class="nota">suma de los mejores parciales</td></tr>`;
+  }
+  tabla.innerHTML = h + '</tbody>';
+  tabla.querySelectorAll('tbody tr[data-i]').forEach(tr => tr.addEventListener('click', e => {
+    const i = +tr.dataset.i;
+    if (e.target.closest('td') === tr.firstElementChild && st.sel.includes(i)) { st.ref = i; }      // clic en el numero: referencia
+    else if (st.sel.includes(i)) { if (i !== st.ref) st.sel = st.sel.filter(x => x !== i); }
+    else { if (st.sel.length >= MAX_SEL) st.sel = st.sel.filter(x => x === st.ref).concat(st.sel.filter(x => x !== st.ref).slice(1)); st.sel.push(i); }
+    refrescarSeleccion();
+  }));
+}
+
+// ---------------------------------------------------------------- graficas
+const CANALES = [
+  { k: 'v', t: 'Velocidad', u: 'km/h', dec: 0 },
+  { k: 'delta', t: 'Diferencia con la referencia (por encima: más lenta)', u: 's', dec: 2, cero: true, comp: true },
+  { k: 'gl', t: 'G longitudinal (negativo: frenada)', u: 'g', dec: 2, cero: true },
+  { k: 'gt', t: 'G lateral (positivo: curva a derechas)', u: 'g', dec: 2, cero: true },
+  { k: 'rpm', t: 'Revoluciones', u: 'rpm', dec: 0, log: true },
+  { k: 'pres', t: 'Presión de aceite', u: 'bar', dec: 2, log: true },
+];
+let graficas = [];
+function montarGraficas() {
+  const caja = $('listaGraficas'); caja.innerHTML = ''; graficas = [];
+  for (const g of CANALES) {
+    if (g.log && !st.S.conLog) continue;
+    if (g.comp && st.sel.length < 2) continue;
+    const div = document.createElement('div'); div.className = 'grafica';
+    const cv = document.createElement('canvas'); div.appendChild(cv); caja.appendChild(div);
+    const gr = { ...g, cv };
+    graficas.push(gr);
+    cv.addEventListener('pointermove', e => { const x = xDesde(gr, e); st.cursor = x; if (gr.arr) gr.arr.x1 = x; redibujarCursor(); });
+    cv.addEventListener('pointerleave', () => { if (!graficas.some(q => q.arr)) { st.cursor = null; redibujarCursor(); } });
+    cv.addEventListener('pointerdown', e => { gr.arr = { x0: xDesde(gr, e), x1: xDesde(gr, e) }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointerup', () => {
+      const a = gr.arr; gr.arr = null;
+      if (a && Math.abs(a.x1 - a.x0) * gr.escX > 6) { st.xr = [Math.min(a.x0, a.x1), Math.max(a.x0, a.x1)]; }
+      dibujarGraficas();
+    });
+    cv.addEventListener('dblclick', () => { st.xr = null; dibujarGraficas(); });
+  }
+}
+const MARGEN = { l: 56, r: 12, t: 20, b: 18 };
+function rangoX() { const R = st.vueltas[st.ref]; return st.xr || [0, R ? R.len : 1]; }
+function xDesde(g, e) {
+  const r = g.cv.getBoundingClientRect(), [x0, x1] = rangoX();
+  const f = (e.clientX - r.left - MARGEN.l) / (r.width - MARGEN.l - MARGEN.r);
+  return x0 + Math.max(0, Math.min(1, f)) * (x1 - x0);
+}
+function dibujarGraficas() {
+  const ley = $('leyenda');
+  ley.innerHTML = st.sel.map(i => `<span><span class="muestra" style="background:${colorVuelta(i)}"></span>Vuelta ${st.vueltas[i].num} · ${fmtT(st.vueltas[i].tiempo)}${i === st.ref ? ' (referencia)' : ''}</span>`).join('');
+  for (const g of graficas) dibujarGrafica(g);
+  dibujarEncima();
+}
+function redibujarCursor() {
+  if (redibujarCursor.p) return;
+  redibujarCursor.p = requestAnimationFrame(() => { redibujarCursor.p = 0; for (const g of graficas) dibujarGrafica(g); dibujarEncima(); });
+}
+function dibujarGrafica(g) {
+  const c = prepCanvas(g.cv), W = g.cv.clientWidth, H = g.cv.clientHeight, M = MARGEN;
+  const [x0, x1] = rangoX(), pw = W - M.l - M.r, ph = H - M.t - M.b;
+  g.escX = pw / ((x1 - x0) || 1);
+  const ink = css('--tinta'), ink2 = css('--tinta2');
+  let lo = Infinity, hi = -Infinity;
+  for (const i of st.sel) {
+    const V = st.vueltas[i], Y = V[g.k]; if (!V.X || !Y) continue;
+    for (let k = 0; k < V.X.length; k++) if (V.X[k] >= x0 && V.X[k] <= x1 && isFinite(Y[k])) { lo = Math.min(lo, Y[k]); hi = Math.max(hi, Y[k]); }
+  }
+  c.font = '12px system-ui, sans-serif'; c.fillStyle = ink2; c.textBaseline = 'alphabetic';
+  c.fillText(`${g.t} (${g.u})`, M.l, 13);
+  if (!isFinite(lo)) { c.fillText('sin datos', M.l + 8, M.t + ph / 2); return; }
+  if (g.cero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
+  if (hi - lo < 1e-6) { hi += 1; lo -= 1; }
+  const my = marcas(lo, hi, 3); lo = Math.min(lo, my.out[0]); hi = Math.max(hi, my.out[my.out.length - 1]);
+  const Y = v => M.t + ph - (v - lo) / (hi - lo) * ph, X = x => M.l + (x - x0) * g.escX;
+  c.lineWidth = 1; c.textAlign = 'right'; c.font = '11px system-ui, sans-serif';
+  for (const v of my.out) {
+    c.strokeStyle = v === 0 && g.cero ? css('--eje') : css('--rejilla');
+    c.beginPath(); c.moveTo(M.l, Y(v) + 0.5); c.lineTo(W - M.r, Y(v) + 0.5); c.stroke();
+    c.fillText(v.toFixed(my.paso < 1 ? (my.paso < 0.1 ? 2 : 1) : 0), M.l - 6, Y(v) + 4);
+  }
+  const mx = marcas(x0, x1, 8);
+  c.textAlign = 'center';
+  for (const v of mx.out) c.fillText(v >= 1000 ? (v / 1000).toFixed(mx.paso < 1000 ? 1 : 0) + ' km' : v.toFixed(0) + ' m', X(v), H - 4);
+  c.save(); c.beginPath(); c.rect(M.l, M.t - 2, pw, ph + 4); c.clip();
+  // la referencia se dibuja la ultima, encima
+  const orden = st.sel.filter(i => i !== st.ref).concat(st.sel.includes(st.ref) ? [st.ref] : []);
+  for (const i of orden) {
+    const V = st.vueltas[i], Yv = V[g.k]; if (!V.X || !Yv) continue;
+    c.strokeStyle = colorVuelta(i); c.lineWidth = 2; c.lineJoin = 'round'; c.beginPath();
+    let dentro = false;
+    for (let k = 0; k < V.X.length; k++) {
+      if (!isFinite(Yv[k])) { dentro = false; continue; }
+      const px = X(V.X[k]), py = Y(Yv[k]);
+      dentro ? c.lineTo(px, py) : c.moveTo(px, py); dentro = true;
+    }
+    c.stroke();
+  }
+  if (g.arr) { c.fillStyle = css('--borde'); c.fillRect(X(Math.min(g.arr.x0, g.arr.x1)), M.t, Math.abs(g.arr.x1 - g.arr.x0) * g.escX, ph); }
+  c.restore();
+  // cursor y lectura
+  if (st.cursor !== null && st.cursor >= x0 && st.cursor <= x1) {
+    const px = X(st.cursor);
+    c.strokeStyle = ink2; c.lineWidth = 1; c.beginPath(); c.moveTo(px + 0.5, M.t); c.lineTo(px + 0.5, M.t + ph); c.stroke();
+    let tx = W - M.r; c.textAlign = 'right'; c.font = '12px system-ui, sans-serif';
+    const partes = st.sel.map(i => { const V = st.vueltas[i]; return [i, interp(V.X, V[g.k], st.cursor)]; }).reverse();
+    for (const [i, v] of partes) {
+      const s = isFinite(v) ? v.toFixed(g.dec) : '—';
+      c.fillStyle = ink; c.fillText(s, tx, 13); tx -= c.measureText(s).width + 4;
+      c.fillStyle = colorVuelta(i); c.fillRect(tx - 9, 4, 9, 9); tx -= 18;
+      const p = Y(v);
+      if (isFinite(v)) { c.beginPath(); c.arc(px, p, 4, 0, 2 * Math.PI); c.fillStyle = colorVuelta(i); c.fill(); c.strokeStyle = css('--panel'); c.lineWidth = 2; c.stroke(); }
+    }
+    c.textAlign = 'left'; c.fillStyle = ink2;
+    const dtxt = st.cursor >= 1000 ? (st.cursor / 1000).toFixed(2) + ' km' : st.cursor.toFixed(0) + ' m';
+    c.fillText(dtxt, Math.min(px + 4, W - M.r - 50), M.t + ph - 4);
+  }
+}
+
+// ---------------------------------------------------------------- flujo
+function ayuda(t) { $('ayuda').textContent = t; }
+function marcarBotones() {
+  $('btnMeta').classList.toggle('activo', st.modo === 'meta');
+  $('btnParcial').classList.toggle('activo', st.modo === 'parcial');
+  const C = st.C;
+  $('listaParciales').innerHTML = C ? (C.parciales || []).map((p, i) =>
+    `<button data-p="${i}" title="Quitar este parcial">${p.nombre || 'P' + (i + 1)} ✕</button>`).join('') : '';
+  $('listaParciales').querySelectorAll('button').forEach(b => b.onclick = () => {
+    st.C.parciales.splice(+b.dataset.p, 1); st.C.parciales.forEach((p, i) => p.nombre = 'P' + (i + 1)); recalcular(); });
+  if (C) $('inpMin').value = C.vuelta_min_s ?? 30;
+}
+function recalcular(mantenerSel) {
+  const antes = st.vueltas.length;
+  analizar();
+  if (!mantenerSel || st.vueltas.length !== antes || st.ref < 0 || st.ref >= st.vueltas.length) {
+    st.ref = mejorVuelta(); st.sel = st.ref >= 0 ? [st.ref] : []; st.color.clear(); st.xr = null;
+  }
+  const S = st.S;
+  const dur = (S.t[S.n - 1] - S.t[0]) / 60000;
+  $('resumen').textContent = `${dur.toFixed(0)} min de GPS · ${st.vueltas.length} vueltas` + (st.sentido ? ` · sentido ${st.sentido}` : '');
+  $('notaG').textContent = S.fracIns > 0.95 ? 'G de la IMU del GPS.' :
+    S.fracIns > 0 ? `G de la IMU cuando estaba calibrada (${(S.fracIns * 100).toFixed(0)} %); el resto, calculadas con la velocidad y el rumbo del GPS (más suaves).`
+                  : 'La IMU no estaba calibrada: G calculadas con la velocidad y el rumbo del GPS (más suaves que las de la IMU).';
+  marcarBotones();
+  refrescarSeleccion();
+}
+function refrescarSeleccion() {
+  prepararComparativa();
+  pintarTabla();
+  montarGraficas();
+  dibujarMapa();
+  dibujarGraficas();
+}
+function elegirCircuito() {
+  const S = st.S, sel = $('selCircuito');
+  let mejor = -1, dm = 1500;
+  st.circuitos.forEach((C, i) => {
+    if (!C.meta) return;
+    const [mx, my] = proy((C.meta.a[0] + C.meta.b[0]) / 2, (C.meta.a[1] + C.meta.b[1]) / 2);
+    for (let k = 0; k < S.n; k += 5) { const d = Math.hypot(S.x[k] - mx, S.y[k] - my); if (d < dm) { dm = d; mejor = i; } }
+  });
+  sel.innerHTML = st.circuitos.map((C, i) => `<option value="${i}">${C.nombre || C.id}</option>`).join('') + '<option value="nuevo">Nuevo circuito…</option>';
+  if (mejor >= 0) { sel.value = mejor; usarCircuito(mejor); }
+  else { sel.value = 'nuevo'; usarCircuito('nuevo'); }
+}
+function usarCircuito(v) {
+  if (v === 'nuevo') {
+    st.C = { id: 'nuevo', nombre: 'Nuevo', vuelta_min_s: 30, margen_m: 5, meta: null, parciales: [] };
+    ayuda('Ningún circuito guardado coincide con esta sesión. Activa «Editar líneas» y pon la meta con dos clics, uno a cada lado de la pista.');
+  } else {
+    st.C = JSON.parse(JSON.stringify(st.circuitos[+v]));   // copia editable
+    st.C.parciales = st.C.parciales || [];
+    ayuda('');
+  }
+}
+function cargarSesion(idx) {
+  const ses = st.sesiones[idx]; st.ses = ses;
+  $('vacio').hidden = true; $('principal').hidden = false;
+  if (!ses.gps) { mostrarVacio('Esta sesión no tiene fichero de GPS.'); return; }
+  const S = procesarSesion(ses);
+  if (!S) { mostrarVacio('Esta sesión no tiene posiciones GPS válidas (¿sin cobertura o sin fix?).'); return; }
+  st.cursor = null;
+  encuadrar(); elegirCircuito(); recalcular();
+}
+function mostrarVacio(t) { $('principal').hidden = true; const v = $('vacio'); v.hidden = false; v.textContent = t; }
+function iniciar() {
+  agruparSesiones();
+  const sel = $('selSesion');
+  if (!st.sesiones.length) { sel.innerHTML = ''; mostrarVacio('No hay registros cargados. Usa «Cargar ficheros…» (los _gps.csv, _log.csv y los .json de circuitos) o arrástralos aquí.'); return; }
+  sel.innerHTML = st.sesiones.map((s, i) => `<option value="${i}">${s.etq}${s.gps ? '' : ' (sin GPS)'}</option>`).join('');
+  // por defecto, la sesion con mas datos de GPS
+  let mejor = 0, tam = -1;
+  st.sesiones.forEach((s, i) => { const t = s.gps ? st.ficheros[s.gps].length : 0; if (t > tam) { tam = t; mejor = i; } });
+  sel.value = mejor; cargarSesion(mejor);
+}
+
+$('selSesion').onchange = e => cargarSesion(+e.target.value);
+$('selCircuito').onchange = e => { usarCircuito(e.target.value); recalcular(); };
+$('selColor').onchange = () => dibujarMapa();
+$('btnCentrar').onclick = () => { encuadrar(); dibujarMapa(); };
+$('chkEditar').onchange = e => { st.edit = e.target.checked; $('barraEdicion').classList.toggle('visible', st.edit);
+  if (!st.edit) { st.modo = null; st.clicA = null; marcarBotones(); }
+  ayuda(st.edit ? 'Arrastra los extremos de las líneas. Cada línea va de un lado a otro de la pista; se alarga sola ' + (st.C?.margen_m ?? 5) + ' m por cada lado.' : '');
+  dibujarMapa(); };
+$('btnMeta').onclick = () => { st.modo = st.modo === 'meta' ? null : 'meta'; st.clicA = null; marcarBotones(); ayuda(st.modo ? 'Clic en un lado de la pista, en la línea de meta.' : ''); dibujarEncima(); };
+$('btnParcial').onclick = () => { st.modo = st.modo === 'parcial' ? null : 'parcial'; st.clicA = null; marcarBotones(); ayuda(st.modo ? 'Clic en un lado de la pista, donde quieras el parcial.' : ''); dibujarEncima(); };
+$('inpMin').onchange = e => { const v = +e.target.value; if (st.C && v > 0) { st.C.vuelta_min_s = v; recalcular(); } };
+$('btnGuardar').onclick = () => {
+  const C = st.C; if (!C) return;
+  if (C.id === 'nuevo') { const n = prompt('Nombre del circuito (por ejemplo «Kotarr inverso»):', ''); if (!n) return; C.nombre = n;
+    C.id = n.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
+  const p = q => `[${q[0].toFixed(7)}, ${q[1].toFixed(7)}]`;
+  const lin = l => `{ "a": ${p(l.a)}, "b": ${p(l.b)} }`;
+  const txt = `{\n  "nombre": ${JSON.stringify(C.nombre)},\n  "vuelta_min_s": ${C.vuelta_min_s ?? 30},\n  "margen_m": ${C.margen_m ?? 5},\n` +
+    `  "meta": ${C.meta ? lin(C.meta) : 'null'},\n  "parciales": [` +
+    C.parciales.map((q, i) => `\n    { "nombre": ${JSON.stringify(q.nombre || 'P' + (i + 1))}, "a": ${p(q.a)}, "b": ${p(q.b)} }`).join(',') +
+    (C.parciales.length ? '\n  ' : '') + ']\n}\n';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' })); a.download = C.id + '.json'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  ayuda(`Descargado ${C.id}.json: cópialo a la carpeta circuitos\\ del repo (sustituyendo el anterior) para que se use la próxima vez.`);
+};
+
+// carga manual (si se abre la plantilla sin datos, o para anadir ficheros)
+async function cargarFicheros(lista) {
+  for (const f of lista) {
+    const txt = await f.text();
+    if (/\.json$/i.test(f.name)) { try { const c = JSON.parse(txt); c.id = f.name.replace(/\.json$/i, ''); st.circuitos = st.circuitos.filter(x => x.id !== c.id).concat(c); } catch (e) { alert('No se pudo leer ' + f.name); } }
+    else st.ficheros[f.name] = txt;
+  }
+  iniciar();
+}
+$('btnCargar').onclick = () => $('ficheros').click();
+$('ficheros').onchange = e => cargarFicheros([...e.target.files]);
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('drop', e => { e.preventDefault(); cargarFicheros([...e.dataTransfer.files]); });
+window.addEventListener('resize', () => { if (st.S) { dibujarMapa(); dibujarGraficas(); } });
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (st.S) { dibujarMapa(); dibujarGraficas(); pintarTabla(); } });
+
+if (EMBEBIDO) { st.ficheros = EMBEBIDO.ficheros || {}; st.circuitos = EMBEBIDO.circuitos || []; st.carpeta = EMBEBIDO.carpeta || '';
+  if (st.carpeta) document.title = 'Vueltas ' + st.carpeta; }
+iniciar();
+</script>
+</body>
+</html>

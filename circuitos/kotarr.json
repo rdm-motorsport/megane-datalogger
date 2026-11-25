@@ -1,5 +1,6 @@
 {
   "nombre": "Kotarr",
+  "sentido": "horario",
   "vuelta_min_s": 30,
   "margen_m": 5,
   "meta": { "a": [41.7913052, -3.5835600], "b": [41.7912982, -3.5834420] },

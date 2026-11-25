@@ -171,7 +171,7 @@ Tiempos por vuelta y comparativa de vueltas a partir de los `_gps.csv` (y `_log.
 
 1. Si la tarjeta está en el lector del portátil, copia los `.csv` a una carpeta dentro de `registros/`; si no, bájalos por USB con `tools/descargar.bat`.
 2. Doble clic en `tools/visor.bat`: abre la última carpeta de `registros/` en el navegador. Para otra: `visor.bat registros\20261128_101500`.
-3. Elige la sesión. El circuito se elige solo (el de `circuitos/` cuya meta pasa cerca del recorrido).
+3. Elige la sesión. El circuito se elige solo: el de `circuitos/` cuya meta pasa cerca del recorrido y, si hay varios con la misma meta (Kotarr y Rratok, el inverso), el del mismo sentido de giro.
 
 Qué muestra:
 - **Tabla de vueltas:** tiempo, diferencia con la mejor, parciales, vuelta ideal (suma de los mejores parciales), velocidad máxima, rpm máximas, presión de aceite mínima, margen mínimo y temperatura máxima. Marca las vueltas lentas (¿boxes?) y las que tienen huecos de datos.
@@ -190,11 +190,16 @@ Cómo se calcula:
 ```json
 {
   "nombre": "Kotarr",
+  "sentido": "horario",
   "vuelta_min_s": 30,
   "margen_m": 5,
   "meta": { "a": [41.7913052, -3.5835600], "b": [41.7912982, -3.5834420] },
   "parciales": [ { "nombre": "P1", "a": [lat, lon], "b": [lat, lon] } ]
 }
 ```
+
+`sentido` (`horario` o `antihorario`, visto desde arriba) es opcional y solo sirve para elegir el fichero; si no coincide con el de las vueltas, el visor avisa. Los parciales van en el orden en que se pasan.
+
+Circuitos: `kotarr.json` (horario) y `rratok.json` (Kotarr inverso, antihorario, con la misma meta y las mismas líneas de sector, en orden inverso).
 
 Las coordenadas se sacan de Google Maps (clic derecho en cada borde de la pista) o se ponen en el propio visor. Para eso, activa **Editar líneas**, usa **Poner meta** o **Añadir parcial** (dos clics, uno a cada lado de la pista) o arrastra los extremos de las líneas; la rueda del ratón acerca el mapa. Luego pulsa **Guardar circuito** y copia el `.json` descargado a `circuitos/`.

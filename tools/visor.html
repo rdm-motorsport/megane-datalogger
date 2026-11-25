@@ -732,6 +732,8 @@ function recalcular(mantenerSel) {
   }
   const S = st.S;
   const dur = (S.t[S.n - 1] - S.t[0]) / 60000;
+  if (st.C && st.C.sentido && st.sentido && st.C.sentido !== st.sentido)
+    ayuda(`Ojo: las vueltas van en sentido ${st.sentido} y «${st.C.nombre}» es ${st.C.sentido}. ¿Falta el circuito del otro sentido?`);
   $('resumen').textContent = `${dur.toFixed(0)} min de GPS · ${st.vueltas.length} vueltas` + (st.sentido ? ` · sentido ${st.sentido}` : '');
   $('notaG').textContent = S.fracIns > 0.95 ? 'G de la IMU del GPS.' :
     S.fracIns > 0 ? `G de la IMU cuando estaba calibrada (${(S.fracIns * 100).toFixed(0)} %); el resto, calculadas con la velocidad y el rumbo del GPS (más suaves).`
@@ -746,13 +748,24 @@ function refrescarSeleccion() {
   dibujarMapa();
   dibujarGraficas();
 }
+// Sentido de giro de toda la sesion (area con signo de la trazada): sirve para elegir
+// entre dos circuitos con la misma meta (p. ej. Kotarr y Rratok, el inverso).
+function sentidoSesion() {
+  const S = st.S; let a = 0;
+  for (let i = 0; i + 1 < S.n; i++) if (S.t[i + 1] - S.t[i] <= HUECO_MAX_MS) a += S.x[i] * S.y[i + 1] - S.x[i + 1] * S.y[i];
+  return a > 0 ? 'antihorario' : 'horario';
+}
 function elegirCircuito() {
-  const S = st.S, sel = $('selCircuito');
-  let mejor = -1, dm = 1500;
+  const S = st.S, sel = $('selCircuito'), sentido = sentidoSesion();
+  let mejor = -1, pm = Infinity;
   st.circuitos.forEach((C, i) => {
     if (!C.meta) return;
     const [mx, my] = proy((C.meta.a[0] + C.meta.b[0]) / 2, (C.meta.a[1] + C.meta.b[1]) / 2);
-    for (let k = 0; k < S.n; k += 5) { const d = Math.hypot(S.x[k] - mx, S.y[k] - my); if (d < dm) { dm = d; mejor = i; } }
+    let dm = Infinity;
+    for (let k = 0; k < S.n; k += 5) dm = Math.min(dm, Math.hypot(S.x[k] - mx, S.y[k] - my));
+    if (dm > 1500) return;
+    const p = dm + (C.sentido && C.sentido !== sentido ? 1e5 : 0);   // primero el del mismo sentido
+    if (p < pm) { pm = p; mejor = i; }
   });
   sel.innerHTML = st.circuitos.map((C, i) => `<option value="${i}">${C.nombre || C.id}</option>`).join('') + '<option value="nuevo">Nuevo circuito…</option>';
   if (mejor >= 0) { sel.value = mejor; usarCircuito(mejor); }
@@ -807,7 +820,7 @@ $('btnGuardar').onclick = () => {
     C.id = n.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''); }
   const p = q => `[${q[0].toFixed(7)}, ${q[1].toFixed(7)}]`;
   const lin = l => `{ "a": ${p(l.a)}, "b": ${p(l.b)} }`;
-  const txt = `{\n  "nombre": ${JSON.stringify(C.nombre)},\n  "vuelta_min_s": ${C.vuelta_min_s ?? 30},\n  "margen_m": ${C.margen_m ?? 5},\n` +
+  const txt = `{\n  "nombre": ${JSON.stringify(C.nombre)},\n` + (C.sentido || st.sentido ? `  "sentido": "${C.sentido || st.sentido}",\n` : '') + `  "vuelta_min_s": ${C.vuelta_min_s ?? 30},\n  "margen_m": ${C.margen_m ?? 5},\n` +
     `  "meta": ${C.meta ? lin(C.meta) : 'null'},\n  "parciales": [` +
     C.parciales.map((q, i) => `\n    { "nombre": ${JSON.stringify(q.nombre || 'P' + (i + 1))}, "a": ${p(q.a)}, "b": ${p(q.b)} }`).join(',') +
     (C.parciales.length ? '\n  ' : '') + ']\n}\n';

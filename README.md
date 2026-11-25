@@ -130,14 +130,12 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
 | ID | Frecuencia | Contenido |
 |---|---|---|
 | 3200 | ~20 Hz | presión, temperatura, rail 5 V, contador |
-| 3201 | 1 Hz | tensiones crudas A0–A3 (diagnóstico) |
-| 3202 | 1 Hz | resistencia NTC, psi, rail 3V3, temperatura sin filtrar (diagnóstico) |
 | 3203 | ~20 Hz | rpm, margen de presión, presión esperada, margen válido |
 | 3204 | 1 Hz | flancos descartados, rpm sin filtrar, periodo, estado del registro: 0 nada, 1 SD, 2 error (diagnóstico) |
 | 3205 | 5 Hz | GPS: velocidad, G lateral, G longitudinal, guiñada |
 | 3206 | 1 Hz | GPS: fix (−1 = no llegan datos), satélites, fusión de la IMU, precisión (diagnóstico) |
 
-Las tramas de diagnóstico van a 1 Hz porque enviarlo todo a 20 Hz satura el Bluetooth. Las tramas de cada ciclo se mandan juntas en una sola escritura.
+Las tensiones crudas y el diagnóstico de la NTC (antes 3201 y 3202) ya no se mandan: están en el log de la microSD. Las tramas de diagnóstico van a 1 Hz porque enviarlo todo a 20 Hz satura el Bluetooth. Las tramas de cada ciclo se mandan juntas en una sola escritura.
 
 ## Calibración
 

@@ -10,20 +10,6 @@
       <value name="MEGANE: Contador" offset="6" length="2" rangeMin="0" rangeMax="65535"></value>
     </frame>
 
-    <frame id="3201" signed="true" timeout="2000">
-      <value name="MEGANE: A0 ref 5V" offset="0" length="2" conversion="V/1000" rangeMin="0" rangeMax="4"></value>
-      <value name="MEGANE: A1 ref 3V3" offset="2" length="2" conversion="V/1000" rangeMin="0" rangeMax="4"></value>
-      <value name="MEGANE: A2 ntc" offset="4" length="2" conversion="V/1000" rangeMin="0" rangeMax="4"></value>
-      <value name="MEGANE: A3 presion" offset="6" length="2" conversion="V/1000" rangeMin="0" rangeMax="4"></value>
-    </frame>
-
-    <frame id="3202" signed="true" timeout="2000">
-      <value name="MEGANE: R NTC ohm" offset="0" length="2" conversion="V*10" rangeMin="0" rangeMax="70000"></value>
-      <value name="MEGANE: Presion psi" offset="2" length="2" conversion="V/10" units="psi" rangeMin="0" rangeMax="110"></value>
-      <value name="MEGANE: Rail 3V3" offset="4" length="2" conversion="V/1000" rangeMin="0" rangeMax="4"></value>
-      <value name="MEGANE: Temp sin filtro" offset="6" length="2" conversion="V/10" units="C" rangeMin="0" rangeMax="160"></value>
-    </frame>
-
     <frame id="3203" signed="true" timeout="2000">
       <value targetId="37" offset="0" length="2" units="rpm"></value>
       <value name="MEGANE: RPM" offset="0" length="2" units="rpm" rangeMin="0" rangeMax="7500"></value>

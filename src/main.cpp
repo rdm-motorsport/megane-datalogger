@@ -464,8 +464,6 @@ void loop() {
   }
 
   // ---------- Envio a RealDash ----------
-  float rNTCsend = constrain(rNTC, -10.0f, 320000.0f);
-
   if (SerialBT.hasClient()) {
     byte datos[8];
 
@@ -476,25 +474,12 @@ void loop() {
     ponerInt16(datos, 6, (int16_t)(contador++));
     enviarFrame(3200, datos);
 
-    // 3201 y 3202 son diagnostico: no hacen falta a 22 Hz. Mandarlas en cada
-    // ciclo satura el buffer de SPP ("Write Congested") y tira el Bluetooth.
+    // Diagnostico a 1 Hz: no hace falta mas rapido.
+    // (3201 y 3202, tensiones crudas y diagnostico de la NTC, se quitaron el
+    // 26/11/2026: esos valores van en el log de la microSD.)
     static unsigned long ultimoDiag = 0;
     if (millis() - ultimoDiag > 1000) {
       ultimoDiag = millis();
-
-      // 3201 - tensiones crudas de los 4 canales, en mV
-      ponerInt16(datos, 0, (int16_t)(vA0 * 1000));
-      ponerInt16(datos, 2, (int16_t)(vA1 * 1000));
-      ponerInt16(datos, 4, (int16_t)(vA2 * 1000));
-      ponerInt16(datos, 6, (int16_t)(vA3 * 1000));
-      enviarFrame(3201, datos);
-
-      // 3202 - diagnostico
-      ponerInt16(datos, 0, (int16_t)(rNTCsend / 10));
-      ponerInt16(datos, 2, (int16_t)(psi * 10));
-      ponerInt16(datos, 4, (int16_t)(v3v3 * 1000));
-      ponerInt16(datos, 6, (int16_t)(temp * 10));
-      enviarFrame(3202, datos);
 
       // 3204 - diagnostico de rpm
       uint32_t desc = flancosDescartados;

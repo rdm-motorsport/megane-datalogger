@@ -66,4 +66,7 @@ const char* avisoGnss();
 
 // Fichero donde se apunta una linea por cada NAV-PVT (nullptr = no apuntar).
 void registrarGnssEn(Registro* r);
+
+// Funcion a la que se llama con cada posicion nueva (NAV-PVT), ya decodificada.
+void alRecibirPosicion(void (*f)());
 const char* cabeceraGnss();

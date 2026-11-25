@@ -8,6 +8,7 @@
 #include "registro.h"
 #include "almacen.h"
 #include "gnss.h"
+#include "cronometro.h"
 #include <sys/time.h>
 #include <time.h>
 
@@ -194,7 +195,7 @@ void ponerInt16(byte* buf, int idx, int16_t v) {
 // Las tramas de cada vuelta del loop se juntan y se mandan en UNA sola
 // escritura (enviarTramas). Muchas escrituras pequenas saturan el SPP
 // ("Write Congested") aunque el volumen sea minimo (~1 KB/s).
-byte bufTx[16 * 8];
+byte bufTx[16 * 10];
 size_t nTx = 0;
 
 void enviarFrame(unsigned long id, const byte* datos) {
@@ -263,10 +264,13 @@ void setup() {
     }
     Serial.printf("Registro en microSD: %s\n",
                   regDatos.activo() ? regDatos.ruta() : "ERROR al crear el fichero");
+    int nc = cargarCircuitos(*fs);
+    Serial.printf("Cronometro: %d circuitos en /circuitos de la microSD\n", nc);
   } else {
     Serial.println("Sin microSD: se sigue sin registro");
   }
 
+  alRecibirPosicion(cronoNuevaPosicion);
   SerialBT.begin("RDM-Motorsport");
   Serial.println("ADS1115 OK");
   Serial.print("Entrada de rpm en GPIO"); Serial.print(PIN_RPM);
@@ -514,6 +518,30 @@ void loop() {
       enviarFrame(3206, datos);
     }
 
+    // 3207 - cronometro a 10 Hz: vuelta en curso y diferencia con la mejor
+    static unsigned long ultimoCrono = 0;
+    if (millis() - ultimoCrono >= 100) {
+      ultimoCrono = millis();
+      uint32_t curso = cronoVueltaEnCursoMs() / 10;
+      ponerInt16(datos, 0, (int16_t)(uint16_t)min(curso, (uint32_t)65535));   // centesimas (sin signo)
+      int32_t d = constrain(crono.deltaMs / 10, (int32_t)-32000, (int32_t)32000);
+      ponerInt16(datos, 2, (int16_t)(crono.deltaValida ? d : 0));               // centesimas
+      ponerInt16(datos, 4, crono.deltaValida ? 1 : 0);
+      ponerInt16(datos, 6, crono.estado);       // 0 sin circuito, 1 esperando meta, 2 cronometrando
+      enviarFrame(3207, datos);
+    }
+
+    // 3208 - cronometro a 1 Hz: ultima y mejor vuelta, numero de vuelta
+    static unsigned long ultimoCrono2 = 0;
+    if (millis() - ultimoCrono2 > 1000) {
+      ultimoCrono2 = millis();
+      ponerInt16(datos, 0, (int16_t)(uint16_t)min(crono.ultimaMs / 10, (uint32_t)65535));
+      ponerInt16(datos, 2, (int16_t)(uint16_t)min(crono.mejorMs / 10, (uint32_t)65535));
+      ponerInt16(datos, 4, crono.vuelta);
+      ponerInt16(datos, 6, 0);
+      enviarFrame(3208, datos);
+    }
+
     // 3203 - rpm y margen de presion
     ponerInt16(datos, 0, (int16_t)rpmFilt);
     ponerInt16(datos, 2, (int16_t)(margen * 100));
@@ -576,6 +604,17 @@ void loop() {
                                        (unsigned long)gnss.nErrores);
     } else {
       Serial.println("         GPS: no conectado");
+    }
+    if (crono.estado == 0) {
+      Serial.println("         Cronometro: sin circuito (falta /circuitos en la SD o no hay meta cerca)");
+    } else {
+      char t1[16], t2[16], t3[16];
+      formatoVuelta(cronoVueltaEnCursoMs(), t1, sizeof(t1));
+      formatoVuelta(crono.ultimaMs, t2, sizeof(t2));
+      formatoVuelta(crono.mejorMs, t3, sizeof(t3));
+      Serial.printf("         Cronometro: %s, %s, vuelta %u %s, ultima %s, mejor %s, dif %+.2f%s\n",
+                    crono.circuito, crono.estado == 1 ? "esperando meta" : "en marcha",
+                    crono.vuelta, t1, t2, t3, crono.deltaMs / 1000.0f, crono.deltaValida ? "" : " (no valida)");
     }
 
     Serial.println("-----------------------------------------------");

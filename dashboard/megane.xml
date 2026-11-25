@@ -38,5 +38,20 @@
       <value name="MEGANE: GPS fusion IMU" offset="4" length="2" rangeMin="-1" rangeMax="3"></value>
       <value name="MEGANE: GPS precision" offset="6" length="2" conversion="V/10" units="m" rangeMin="0" rangeMax="100"></value>
     </frame>
+
+    <!-- Cronometro (GPS + circuitos/*.json de la microSD). Tiempos en centesimas -> segundos.
+         units="time": RealDash lo muestra como tiempo. -->
+    <frame id="3207" timeout="2000">
+      <value name="MEGANE: Vuelta en curso" offset="0" length="2" conversion="V/100" units="time" rangeMin="0" rangeMax="600"></value>
+      <value name="MEGANE: Dif con la mejor" offset="2" length="2" signed="true" conversion="V/100" rangeMin="-10" rangeMax="10"></value>
+      <value name="MEGANE: Dif valida" offset="4" length="2" rangeMin="0" rangeMax="1"></value>
+      <value name="MEGANE: Crono estado" offset="6" length="2" rangeMin="0" rangeMax="2"></value>
+    </frame>
+
+    <frame id="3208" timeout="3000">
+      <value name="MEGANE: Ultima vuelta" offset="0" length="2" conversion="V/100" units="time" rangeMin="0" rangeMax="600"></value>
+      <value name="MEGANE: Mejor vuelta" offset="2" length="2" conversion="V/100" units="time" rangeMin="0" rangeMax="600"></value>
+      <value name="MEGANE: Numero de vuelta" offset="4" length="2" rangeMin="0" rangeMax="500"></value>
+    </frame>
   </frames>
 </RealDashCAN>

@@ -134,8 +134,18 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
 | 3204 | 1 Hz | flancos descartados, rpm sin filtrar, periodo, estado del registro: 0 nada, 1 SD, 2 error (diagnóstico) |
 | 3205 | 5 Hz | GPS: velocidad, G lateral, G longitudinal, guiñada |
 | 3206 | 1 Hz | GPS: fix (−1 = no llegan datos), satélites, fusión de la IMU, precisión (diagnóstico) |
+| 3207 | 10 Hz | cronómetro: vuelta en curso, diferencia con la mejor (s), diferencia válida, estado (0 sin circuito, 1 esperando meta, 2 cronometrando) |
+| 3208 | 1 Hz | cronómetro: última vuelta, mejor vuelta, número de vuelta |
 
 Las tensiones crudas y el diagnóstico de la NTC (antes 3201 y 3202) ya no se mandan: están en el log de la microSD. Las tramas de diagnóstico van a 1 Hz porque enviarlo todo a 20 Hz satura el Bluetooth. Las tramas de cada ciclo se mandan juntas en una sola escritura.
+
+### Cronómetro en directo (`src/cronometro.*`)
+
+- Copia la carpeta `circuitos/` del repo a la raíz de la microSD (`/circuitos/kotarr.json`, …). Sin ella, no hay cronómetro.
+- Con el primer fix elige el circuito con la meta más cercana (menos de 1,5 km). El sentido se fija con la primera pasada por meta, así que vale para el circuito normal y el inverso.
+- Calcula la vuelta igual que el visor: cruce de la trayectoria con la meta, con la hora interpolada del GPS. La **diferencia con la mejor** compara, en cada posición, el tiempo con el de la mejor vuelta en el mismo punto de la pista.
+- Solo cuenta como mejor una vuelta con las dos pasadas por meta precisas (menos de 400 ms entre posiciones). La mejor se pierde al apagar.
+- Probado con la sesión simulada de Kotarr: error ≤ 0,03 s en el tiempo por vuelta.
 
 ## Calibración
 

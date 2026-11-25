@@ -34,6 +34,9 @@ const char* cabeceraGnss() {
 
 void registrarGnssEn(Registro* r) { regGnss = r; }
 
+static void (*cbPosicion)() = nullptr;
+void alRecibirPosicion(void (*f)()) { cbPosicion = f; }
+
 // Dias desde 1970-01-01 (algoritmo de Howard Hinnant, sin depender de la zona horaria)
 static int32_t diasDesde1970(int y, unsigned m, unsigned d) {
   y -= m <= 2;
@@ -98,6 +101,7 @@ static void decodificarPVT(const uint8_t* p) {
                     gnss.giroX, gnss.giroY, gnss.giroZ,
                     gnss.insValido ? 1 : 0, gnss.fusion, utc);
   }
+  if (cbPosicion) cbPosicion();
 }
 
 // UBX-ESF-INS (36 bytes): bitfield0, reservado[4], iTOW, giros x/y/z (1e-3 grados/s),

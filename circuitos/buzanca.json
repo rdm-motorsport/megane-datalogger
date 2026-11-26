@@ -1,0 +1,8 @@
+{
+  "nombre": "Buzanca (prueba)",
+  "sentido": "horario",
+  "vuelta_min_s": 30,
+  "margen_m": 5,
+  "meta": { "a": [40.1724285, -3.6561474], "b": [40.1722966, -3.6562736] },
+  "parciales": []
+}

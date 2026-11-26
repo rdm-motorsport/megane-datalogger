@@ -1,0 +1,6 @@
+{
+  "wifi": "NOMBRE_DEL_PUNTO_DE_ACCESO_DEL_MOVIL",
+  "clave_wifi": "CLAVE_DE_LA_WIFI",
+  "firebase": "https://NOMBRE-default-rtdb.europe-west1.firebasedatabase.app",
+  "secreto": "SECRETO_DE_LA_BASE_DE_DATOS"
+}

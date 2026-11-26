@@ -9,6 +9,7 @@
 #include "almacen.h"
 #include "gnss.h"
 #include "cronometro.h"
+#include "telemetria.h"
 #include <sys/time.h>
 #include <time.h>
 
@@ -252,7 +253,7 @@ void setup() {
     regDatos.abrir(*fs, ruta,
         "ms,presion_bar,temp_c,rpm,rpm_cruda,periodo_us,descartados,"
         "p_esperada_bar,margen_bar,rail5_v,rail3v3_v,a0_v,a1_v,a2_v,a3_v,"
-        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt");
+        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt,heap");
     if (LOG_PULSOS) {
       snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
       regPulsos.abrir(*fs, ruta, "t_us");
@@ -266,6 +267,9 @@ void setup() {
                   regDatos.activo() ? regDatos.ruta() : "ERROR al crear el fichero");
     int nc = cargarCircuitos(*fs);
     Serial.printf("Cronometro: %d circuitos en /circuitos de la microSD\n", nc);
+    snprintf(ruta, sizeof(ruta), "log_%04d", sesion);
+    telemetriaIdSesion(ruta, false);           // hasta que el GPS de la hora
+    iniciarTelemetria(*fs);
   } else {
     Serial.println("Sin microSD: se sigue sin registro");
   }
@@ -381,6 +385,7 @@ void ponerFechaConGps() {
   localtime_r(&arranque, &local);
   char base[20];
   strftime(base, sizeof(base), "/%Y%m%d_%H%M%S", &local);
+  telemetriaIdSesion(base + 1, true);
 
   char ruta[40];
   Registro* regs[] = {&regDatos, &regPulsos, &regGps};
@@ -451,13 +456,29 @@ void loop() {
 
   // ---------- Registro ----------
   regDatos.printf("%lu,%.3f,%.2f,%.0f,%.0f,%lu,%lu,%.3f,%.3f,%.4f,%.4f,"
-                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d\n",
+                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d,%lu\n",
                   millis(), presionFilt, tempFilt, rpmFilt, rpm,
                   (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
                   pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
-                  psi, rNTC, temp, SerialBT.hasClient() ? 1 : 0);
+                  psi, rNTC, temp, SerialBT.hasClient() ? 1 : 0,
+                  (unsigned long)ESP.getFreeHeap());
 
   ponerFechaConGps();
+
+  // ---------- Telemetria (la envia otra tarea, una vez por segundo) ----------
+  {
+    FotoTelemetria f;
+    f.ms = millis();
+    f.fix = gnss.fix; f.sats = gnss.sats; f.lat = gnss.lat; f.lon = gnss.lon;
+    f.velKmh = gnss.velKmh; f.rumbo = gnss.rumbo;
+    f.rpm = rpmFilt; f.presion = presionFilt; f.temp = tempFilt; f.margen = margen;
+    f.margenValido = margenValido;
+    f.cronoEstado = crono.estado; f.vueltaCursoMs = cronoVueltaEnCursoMs();
+    f.ultimaMs = crono.ultimaMs; f.mejorMs = crono.mejorMs; f.vuelta = crono.vuelta;
+    f.deltaMs = crono.deltaMs; f.deltaValida = crono.deltaValida;
+    f.estadoSD = estadoSD();
+    actualizarTelemetria(f);
+  }
 
   static unsigned long ultimoVolcado = 0;
   if (millis() - ultimoVolcado > VOLCADO_MS) {
@@ -538,7 +559,7 @@ void loop() {
       ponerInt16(datos, 0, (int16_t)(uint16_t)min(crono.ultimaMs / 10, (uint32_t)65535));
       ponerInt16(datos, 2, (int16_t)(uint16_t)min(crono.mejorMs / 10, (uint32_t)65535));
       ponerInt16(datos, 4, crono.vuelta);
-      ponerInt16(datos, 6, 0);
+      ponerInt16(datos, 6, estadoTelemetria());   // 0 apagada, 1 sin WiFi, 2 falla envio, 3 OK
       enviarFrame(3208, datos);
     }
 
@@ -605,6 +626,7 @@ void loop() {
     } else {
       Serial.println("         GPS: no conectado");
     }
+    imprimirTelemetria();
     if (crono.estado == 0) {
       Serial.println("         Cronometro: sin circuito (falta /circuitos en la SD o no hay meta cerca)");
     } else {

@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RDM Box</title>
+<!-- Pagina del box: lee en directo lo que manda el datalogger a Firebase.
+     ?db=https://xxx.firebasedatabase.app  -> otra base de datos
+     ?demo=1 (&x=5)                         -> reproduce la sesion simulada de Kotarr -->
+<style>
+:root {
+  color-scheme: light;
+  --plano: #f4f4f4; --panel: #ffffff; --tinta: #191919; --tinta2: #666666; --borde: rgba(11,11,11,0.10);
+  --pista: #c9c9c9; --linea: #257de0; --coche: #f47230; --meta: #191919;
+  --mal: #dc3c3d; --malFondo: #fde8e8; --bien: #006c10; --aviso: #b97d00; --avisoFondo: #fff4d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --plano: #0b0b0b; --panel: #191919; --tinta: #efefef; --tinta2: #9c9c9c; --borde: rgba(255,255,255,0.10);
+    --pista: #474747; --linea: #338ced; --coche: #e76624; --meta: #efefef;
+    --mal: #eb6263; --malFondo: #3a1515; --bien: #53c556; --aviso: #d28e05; --avisoFondo: #33280d;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --plano: #0b0b0b; --panel: #191919; --tinta: #efefef; --tinta2: #9c9c9c; --borde: rgba(255,255,255,0.10);
+  --pista: #474747; --linea: #338ced; --coche: #e76624; --meta: #efefef;
+  --mal: #eb6263; --malFondo: #3a1515; --bien: #53c556; --aviso: #d28e05; --avisoFondo: #33280d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plano); color: var(--tinta);
+       font: 15px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 10px 16px;
+         background: var(--panel); border-bottom: 1px solid var(--borde); }
+header h1 { font-size: 17px; margin: 0; }
+.chip { font-size: 13px; color: var(--tinta2); }
+.estado { font-size: 13px; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--borde); }
+.estado.ok { color: var(--bien); border-color: currentColor; }
+.estado.mal { color: var(--mal); border-color: currentColor; }
+#alarma { display: none; padding: 12px 16px; font-size: 20px; font-weight: 700; text-align: center; }
+#alarma.activa { display: block; background: var(--mal); color: #fff; animation: latido 1s infinite; }
+#alarma.pasada { display: block; background: var(--avisoFondo); color: var(--aviso); font-size: 15px; font-weight: 600; animation: none; }
+@keyframes latido { 50% { opacity: .75; } }
+#demo { display: none; padding: 6px 16px; background: var(--avisoFondo); color: var(--aviso); font-size: 13px; text-align: center; }
+main { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap: 12px; padding: 12px 16px; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 12px; min-width: 0; }
+.panel h2 { font-size: 13px; font-weight: 600; color: var(--tinta2); margin: 0 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+.num { font-variant-numeric: tabular-nums; }
+#crono { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: end; }
+#vc { font-size: clamp(48px, 11vw, 96px); font-weight: 700; line-height: 1; }
+#dif { font-size: clamp(28px, 6vw, 48px); font-weight: 700; text-align: right; }
+#dif.mas { color: var(--mal); } #dif.menos { color: var(--bien); }
+.fila3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.dato { background: var(--plano); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.dato .et { font-size: 12px; color: var(--tinta2); }
+.dato .va { font-size: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dato .va small { font-size: 14px; font-weight: 400; color: var(--tinta2); }
+.dato.mal { background: var(--malFondo); } .dato.mal .va { color: var(--mal); }
+#motor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#motor .dato .va { font-size: 34px; }
+#mapaCaja { position: relative; height: 380px; }
+@media (max-width: 860px) { #mapaCaja { height: 300px; } }
+#mapa { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border-radius: 6px; }
+#atribucion { position: absolute; right: 4px; bottom: 4px; font-size: 10px; color: #fff; background: rgba(0,0,0,0.55);
+              padding: 1px 5px; border-radius: 3px; pointer-events: none; }
+.tablaCaja { max-height: 380px; overflow: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--borde); white-space: nowrap; }
+th { color: var(--tinta2); font-weight: 600; font-size: 13px; position: sticky; top: 0; background: var(--panel); }
+th:first-child, td:first-child { text-align: left; }
+td.mejor { color: var(--bien); font-weight: 700; }
+#diag { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 13px; color: var(--tinta2); }
+#diag b { color: var(--tinta); font-weight: 600; }
+#config { display: none; padding: 40px 16px; text-align: center; color: var(--tinta2); }
+.vacio { color: var(--tinta2); padding: 8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>RDM · Box</h1>
+  <span id="conexion" class="estado">conectando…</span>
+  <span id="sesion" class="chip"></span>
+  <span style="flex:1"></span>
+  <span id="reloj" class="chip num"></span>
+</header>
+<div id="demo"></div>
+<div id="alarma"></div>
+<div id="config">Falta la dirección de la base de datos: abre la página con <code>?db=https://…firebasedatabase.app</code> o con <code>?demo=1</code> para ver la demostración.</div>
+<main id="principal">
+  <section class="panel">
+    <h2>Vuelta <span id="nVuelta" class="num"></span> · <span id="circuito"></span></h2>
+    <div id="crono">
+      <div id="vc" class="num">–:––.–</div>
+      <div><div class="chip" style="text-align:right">dif. con la mejor</div><div id="dif" class="num">–</div></div>
+    </div>
+    <div class="fila3">
+      <div class="dato"><div class="et">Última</div><div class="va num" id="ult">–</div></div>
+      <div class="dato"><div class="et">Mejor</div><div class="va num" id="mej">–</div></div>
+      <div class="dato"><div class="et">Velocidad</div><div class="va num" id="vel">–</div></div>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Motor</h2>
+    <div id="motor">
+      <div class="dato" id="cajaP"><div class="et">Presión aceite</div><div class="va num" id="pres">–</div><div class="et num" id="marg"></div></div>
+      <div class="dato"><div class="et">Temp. aceite</div><div class="va num" id="temp">–</div></div>
+      <div class="dato"><div class="et">Revoluciones</div><div class="va num" id="rpm">–</div></div>
+      <div class="dato"><div class="et">Avisos de presión</div><div class="va num" id="nAvisos">0</div><div class="et" id="ultAviso"></div></div>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>Pista</h2>
+    <div id="mapaCaja"><canvas id="mapa"></canvas><div id="atribucion" hidden>Imagen © Esri, Maxar, Earthstar Geographics y colaboradores</div></div>
+  </section>
+  <section class="panel">
+    <h2>Vueltas</h2>
+    <div class="tablaCaja"><table id="tabla"></table></div>
+  </section>
+  <section class="panel" style="grid-column: 1 / -1">
+    <h2>Estado del datalogger</h2>
+    <div id="diag"></div>
+  </section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const params = new URLSearchParams(location.search);
+// Direccion de la base de datos (se rellena al crear el proyecto de Firebase)
+const DB_DEFECTO = '';
+const DB = (params.get('db') || DB_DEFECTO).replace(/\/+$/, '');
+const DEMO = params.has('demo');
+
+// ------------------------------------------------------------ estado
+const st = {
+  live: null, recibido: 0,          // ultimo mensaje y performance.now() al recibirlo
+  ses: '', info: null, vueltas: {}, // vueltas: n -> ms
+  puntos: [],                       // [lat, lon, nVuelta]
+  avisos: [], enAviso: false,
+};
+const RAD = Math.PI / 180, RT = 6371000;
+
+function fmt(ms) {
+  if (!ms && ms !== 0) return '–';
+  const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000;
+  return m + ':' + s.toFixed(2).padStart(5, '0');
+}
+function fmtDif(ms) { return (ms > 0 ? '+' : ms < 0 ? '−' : '±') + Math.abs(ms / 1000).toFixed(2); }
+
+// ------------------------------------------------------------ datos en directo
+function aplicarLive(L) {
+  if (!L) return;
+  st.live = L; st.recibido = performance.now();
+  if (L.ses && L.ses !== st.ses) cambiarSesion(L.ses);
+  if (L.lat && L.fix >= 3) {
+    const u = st.puntos[st.puntos.length - 1];
+    if (!u || u[0] !== L.lat || u[1] !== L.lon) st.puntos.push([L.lat, L.lon, L.n || 0]);
+  }
+  // avisos de presion (margen negativo con el motor en marcha)
+  const aviso = L.mv && L.m < 0;
+  if (aviso && !st.enAviso) st.avisos.push({ cuando: Date.now(), vuelta: L.n, min: L.m });
+  if (aviso) { const a = st.avisos[st.avisos.length - 1]; a.min = Math.min(a.min, L.m); a.fin = Date.now(); }
+  st.enAviso = aviso;
+  pintar();
+}
+
+function pintar() {
+  const L = st.live; if (!L) return;
+  $('nVuelta').textContent = L.ce === 2 ? L.n : '';
+  $('circuito').textContent = (st.info && st.info.circuito) || (L.ce === 0 ? 'sin circuito' : '');
+  $('sesion').textContent = st.ses ? 'Sesión ' + st.ses : '';
+  $('dif').textContent = L.dv ? fmtDif(L.d) : '–';
+  $('dif').className = 'num ' + (L.dv ? (L.d > 0 ? 'mas' : 'menos') : '');
+  $('ult').textContent = L.ult ? fmt(L.ult) : '–';
+  $('mej').textContent = L.mej ? fmt(L.mej) : '–';
+  $('vel').innerHTML = L.fix >= 3 ? Math.round(L.v) + ' <small>km/h</small>' : '–';
+  $('pres').innerHTML = L.p.toFixed(2) + ' <small>bar</small>';
+  $('marg').textContent = L.mv ? 'margen ' + (L.m >= 0 ? '+' : '−') + Math.abs(L.m).toFixed(2) + ' bar' : 'motor parado';
+  $('cajaP').classList.toggle('mal', st.enAviso);
+  $('temp').innerHTML = L.t.toFixed(0) + ' <small>°C</small>';
+  $('rpm').textContent = Math.round(L.rpm);
+  $('nAvisos').textContent = st.avisos.length;
+  const ua = st.avisos[st.avisos.length - 1];
+  $('ultAviso').textContent = ua ? 'último: vuelta ' + ua.vuelta + ', ' + hace(ua.fin) + ', mín. ' + ua.min.toFixed(2) + ' bar' : '';
+  const al = $('alarma');
+  if (st.enAviso) { al.className = 'activa'; al.textContent = '¡PRESIÓN DE ACEITE BAJA!  ' + L.p.toFixed(2) + ' bar (margen ' + L.m.toFixed(2) + ')'; }
+  else if (ua && Date.now() - ua.fin < 120000) { al.className = 'pasada'; al.textContent = 'Presión baja en la vuelta ' + ua.vuelta + ' (' + hace(ua.fin) + ', mín. margen ' + ua.min.toFixed(2) + ' bar)'; }
+  else al.className = '';
+  const sd = ['sin SD', 'grabando', 'ERROR SD'][L.sd] || '?';
+  $('diag').innerHTML = [
+    ['GPS', L.fix >= 3 ? 'fix ' + L.fix + ', ' + L.sats + ' sat.' : 'sin posición'],
+    ['SD', sd], ['Señal WiFi', L.rssi ? L.rssi + ' dBm' : '–'],
+    ['Memoria libre', L.heap ? Math.round(L.heap / 1024) + ' KB' : '–'],
+    ['Encendido hace', L.up ? Math.floor(L.up / 60000) + ' min' : '–'],
+    ['Cronómetro', ['sin circuito', 'esperando meta', 'en marcha'][L.ce] || '–'],
+  ].map(([k, v]) => k + ': <b>' + v + '</b>').join('');
+  pintarTabla();
+  programarMapa();
+}
+function hace(t) { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? 'hace ' + s + ' s' : 'hace ' + Math.round(s / 60) + ' min'; }
+
+function pintarTabla() {
+  const ns = Object.keys(st.vueltas).map(Number).filter(n => st.vueltas[n] > 0).sort((a, b) => b - a);
+  if (!ns.length) { $('tabla').innerHTML = '<tr><td class="vacio">Aún no hay vueltas completas.</td></tr>'; return; }
+  const mejor = Math.min(...ns.map(n => st.vueltas[n]));
+  $('tabla').innerHTML = '<tr><th>Vuelta</th><th>Tiempo</th><th>Dif.</th></tr>' + ns.map(n => {
+    const t = st.vueltas[n];
+    return '<tr><td>' + n + '</td><td class="' + (t === mejor ? 'mejor' : '') + '">' + fmt(t) + '</td><td>' + (t === mejor ? '' : '+' + ((t - mejor) / 1000).toFixed(2)) + '</td></tr>';
+  }).join('');
+}
+
+// Cronometro y reloj corriendo entre mensajes
+function tic() {
+  const L = st.live;
+  const edad = L ? (performance.now() - st.recibido) / 1000 : Infinity;
+  const con = $('conexion');
+  if (!L) { con.textContent = DEMO ? 'demo' : 'esperando datos…'; con.className = 'estado'; }
+  else if (edad < 4) { con.textContent = DEMO ? 'demo en directo' : 'en directo'; con.className = 'estado ok'; }
+  else { con.textContent = 'sin datos hace ' + Math.round(edad) + ' s'; con.className = 'estado mal'; }
+  if (L && L.ce === 2 && edad < 4) $('vc').textContent = fmt(Math.floor((L.vc + edad * 1000) / 100) * 100).slice(0, -1);
+  else if (L && L.ce === 2) $('vc').textContent = fmt(L.vc).slice(0, -1);
+  else $('vc').textContent = '–:––.–';
+  $('reloj').textContent = new Date().toLocaleTimeString('es-ES');
+  if (st.avisos.length) $('ultAviso') && pintarAvisoTexto();
+}
+function pintarAvisoTexto() {
+  const ua = st.avisos[st.avisos.length - 1];
+  $('ultAviso').textContent = 'último: vuelta ' + ua.vuelta + ', ' + hace(ua.fin) + ', mín. ' + ua.min.toFixed(2) + ' bar';
+}
+setInterval(tic, 100);
+
+// ------------------------------------------------------------ Firebase (REST + EventSource, sin librerias)
+function escuchar(ruta, alCambiar) {
+  const es = new EventSource(DB + '/' + ruta + '.json');
+  let datos = null;
+  const aplicar = (tipo, e) => {
+    const { path, data } = JSON.parse(e.data);
+    if (path === '/') datos = tipo === 'patch' ? Object.assign(datos || {}, data) : data;
+    else {
+      datos = datos || {};
+      const ks = path.split('/').filter(Boolean); let o = datos;
+      for (let i = 0; i < ks.length - 1; i++) o = o[ks[i]] = o[ks[i]] || {};
+      const k = ks[ks.length - 1];
+      if (tipo === 'patch') o[k] = Object.assign(o[k] || {}, data); else if (data === null) delete o[k]; else o[k] = data;
+    }
+    alCambiar(datos);
+  };
+  es.addEventListener('put', e => aplicar('put', e));
+  es.addEventListener('patch', e => aplicar('patch', e));
+  return es;
+}
+let esVueltas = null;
+function aObjeto(x) { if (!x) return {}; if (Array.isArray(x)) { const o = {}; x.forEach((v, i) => { if (v != null) o[i] = v; }); return o; } return x; }
+async function cambiarSesion(ses) {
+  st.ses = ses; st.info = null; st.vueltas = {}; st.puntos = []; st.avisos = []; st.vista = null;
+  if (DEMO) return;
+  if (esVueltas) esVueltas.close();
+  esVueltas = escuchar('sesiones/' + ses + '/vueltas', d => { st.vueltas = aObjeto(d); pintarTabla(); });
+  try {
+    const p = aObjeto(await (await fetch(DB + '/sesiones/' + ses + '/p.json')).json());
+    const ks = Object.keys(p).map(Number).sort((a, b) => a - b);
+    st.puntos = ks.map(k => [p[k][0], p[k][1], p[k][8]]).filter(q => q[0]).concat(st.puntos);
+  } catch (e) { /* sin historico: se dibuja desde ahora */ }
+  pedirInfo(ses);
+}
+async function pedirInfo(ses) {
+  try { st.info = await (await fetch(DB + '/sesiones/' + ses + '/info.json')).json(); } catch (e) { st.info = null; }
+  if (!st.info && st.ses === ses) setTimeout(() => pedirInfo(ses), 10000);
+  programarMapa(); pintar();
+}
+
+// ------------------------------------------------------------ mapa
+const mapa = $('mapa');
+const TESELAS = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/';
+const ZMAX = 18, cacheT = new Map();
+const lon2tx = (lon, z) => (lon + 180) / 360 * 2 ** z;
+const lat2ty = (lat, z) => { const r = lat * RAD; return (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z; };
+const tx2lon = (x, z) => x / 2 ** z * 360 - 180;
+const ty2lat = (y, z) => Math.atan(Math.sinh(Math.PI - 2 * Math.PI * y / 2 ** z)) / RAD;
+function tesela(z, x, y, cargar) {
+  const k = z + '/' + y + '/' + x;
+  let img = cacheT.get(k);
+  if (!img && cargar) { img = new Image(); img.onload = programarMapa; img.src = TESELAS + k; cacheT.set(k, img); }
+  return img && img.complete && img.naturalWidth ? img : null;
+}
+function programarMapa() { if (!programarMapa.p) programarMapa.p = requestAnimationFrame(() => { programarMapa.p = 0; dibujarMapa(); }); }
+function origen() {
+  if (st.info && st.info.meta) return [(st.info.meta[0] + st.info.meta[2]) / 2, (st.info.meta[1] + st.info.meta[3]) / 2];
+  return st.puntos.length ? [st.puntos[0][0], st.puntos[0][1]] : null;
+}
+function dibujarMapa() {
+  const W = mapa.clientWidth, H = mapa.clientHeight, dpr = devicePixelRatio || 1;
+  if (mapa.width !== Math.round(W * dpr) || mapa.height !== Math.round(H * dpr)) { mapa.width = Math.round(W * dpr); mapa.height = Math.round(H * dpr); }
+  const c = mapa.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  const o = origen(); if (!o) return;
+  const cl = Math.cos(o[0] * RAD);
+  const proy = (la, lo) => [(lo - o[1]) * RAD * RT * cl, (la - o[0]) * RAD * RT];
+  // encuadre: todo lo recorrido, solo se amplia (no baila)
+  let x0 = -150, x1 = 150, y0 = -150, y1 = 150;
+  for (const q of st.puntos) { const [x, y] = proy(q[0], q[1]); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  const v = st.vista;
+  if (!v || x0 < v.x0 || x1 > v.x1 || y0 < v.y0 || y1 > v.y1 || v.W !== W || v.H !== H)
+    st.vista = { x0, x1, y0, y1, W, H, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, esc: Math.min((W - 30) / (x1 - x0), (H - 30) / (y1 - y0)) };
+  const V = st.vista;
+  const aP = (x, y) => [W / 2 + (x - V.cx) * V.esc, H / 2 - (y - V.cy) * V.esc];
+  const aLL = (px, py) => { const x = V.cx + (px - W / 2) / V.esc, y = V.cy - (py - H / 2) / V.esc; return [o[0] + y / (RAD * RT), o[1] + x / (RAD * RT * cl)]; };
+  // foto aerea
+  let foto = false;
+  const z = Math.max(1, Math.min(ZMAX, Math.round(Math.log2(156543.03 * cl * V.esc))));
+  const [la0, lo0] = aLL(0, 0), [la1, lo1] = aLL(W, H);
+  const tx0 = Math.floor(lon2tx(lo0, z)), tx1 = Math.floor(lon2tx(lo1, z)), ty0 = Math.floor(lat2ty(la0, z)), ty1 = Math.floor(lat2ty(la1, z));
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) <= 100) for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++) {
+    const a = aP(...proy(ty2lat(ty, z), tx2lon(tx, z))), b = aP(...proy(ty2lat(ty + 1, z), tx2lon(tx + 1, z)));
+    let img = tesela(z, tx, ty, true), sx = 0, sy = 0, lado = 256;
+    for (let k = 1; !img && k <= 4 && z - k >= 1; k++) { img = tesela(z - k, tx >> k, ty >> k, false); lado = 256 / 2 ** k; sx = (tx - ((tx >> k) << k)) * lado; sy = (ty - ((ty >> k) << k)) * lado; }
+    if (img) { c.drawImage(img, sx, sy, lado, lado, a[0], a[1], b[0] - a[0] + 0.5, b[1] - a[1] + 0.5); foto = true; }
+  }
+  if (foto) { c.fillStyle = 'rgba(0,0,0,0.3)'; c.fillRect(0, 0, W, H); }
+  $('atribucion').hidden = !foto;
+  // recorrido: vueltas anteriores tenues, la actual marcada
+  const nAct = st.live ? st.live.n : 0;
+  c.lineJoin = c.lineCap = 'round';
+  const linea = (filtro, color, ancho) => {
+    c.beginPath(); let dentro = false;
+    for (const q of st.puntos) { if (!filtro(q)) { dentro = false; continue; } const [px, py] = aP(...proy(q[0], q[1])); dentro ? c.lineTo(px, py) : c.moveTo(px, py); dentro = true; }
+    if (foto) { c.strokeStyle = 'rgba(0,0,0,0.55)'; c.lineWidth = ancho + 2.5; c.stroke(); }
+    c.strokeStyle = color; c.lineWidth = ancho; c.stroke();
+  };
+  linea(q => q[2] !== nAct, foto ? 'rgba(255,255,255,0.45)' : css('--pista'), 2);
+  linea(q => q[2] === nAct, css('--linea'), 3);
+  // meta
+  if (st.info && st.info.meta) {
+    const m = st.info.meta, a = aP(...proy(m[0], m[1])), b = aP(...proy(m[2], m[3]));
+    c.strokeStyle = foto ? '#fff' : css('--meta'); c.lineWidth = 3; c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke();
+  }
+  // coche
+  const L = st.live;
+  if (L && L.fix >= 3) {
+    const [px, py] = aP(...proy(L.lat, L.lon)), r = (L.rb || 0) * RAD;
+    c.save(); c.translate(px, py); c.rotate(r);
+    c.fillStyle = css('--coche'); c.strokeStyle = '#fff'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(0, -11); c.lineTo(7, 8); c.lineTo(0, 4); c.lineTo(-7, 8); c.closePath(); c.fill(); c.stroke();
+    c.restore();
+  }
+}
+addEventListener('resize', programarMapa);
+
+// ------------------------------------------------------------ arranque
+async function demo() {
+  const d = await (await fetch('demo.json')).json();
+  $('demo').style.display = 'block';
+  const x = Math.max(1, Number(params.get('x')) || 1);
+  $('demo').textContent = d.aviso + (x > 1 ? ' · velocidad ×' + x : '') + '. Para ir más rápido: ?demo=1&x=5';
+  st.ses = 'demo'; st.info = { circuito: d.circuito, meta: d.meta };
+  let i = 0;
+  const paso = () => {
+    const f = d.filas[i]; if (!f) { i = 0; st.vueltas = {}; st.puntos = []; st.avisos = []; st.vista = null; return; }
+    const L = Object.fromEntries(d.cols.map((k, j) => [k, f[j]]));
+    Object.assign(L, { ses: 'demo', fix: 3, sats: 21, sd: 1, rssi: -64, heap: 61000 });
+    if (L.n > 1 && L.ult && !st.vueltas[L.n - 1]) st.vueltas[L.n - 1] = L.ult;
+    aplicarLive(L); i++;
+  };
+  setInterval(paso, 1000 / x);
+}
+if (DEMO) demo();
+else if (!DB) { $('config').style.display = 'block'; $('principal').style.display = 'none'; }
+else escuchar('live', aplicarLive);
+</script>
+</body>
+</html>

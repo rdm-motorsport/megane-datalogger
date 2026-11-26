@@ -5,3 +5,7 @@
 .vscode/ipch
 registros/
 __pycache__/
+
+# Configuracion de la telemetria con claves (va en la microSD, nunca al repo)
+telemetria.json
+.firebase/

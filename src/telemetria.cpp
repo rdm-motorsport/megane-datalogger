@@ -1,0 +1,185 @@
+#include "telemetria.h"
+#include "cronometro.h"
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+
+static char cfgSsid[33], cfgClaveWifi[65], cfgUrl[128], cfgSecreto[96];
+static bool activa = false;
+
+static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+static FotoTelemetria foto;
+static bool hayFoto = false;
+static char idSesion[24] = "";
+static bool idDefinitivo = false;
+
+static volatile int16_t estado = 0;
+static volatile uint32_t nOk = 0, nFallos = 0, msUltimoOk = 0, durUltimo = 0;
+static volatile int ultimoCodigo = 0;
+
+static const uint32_t PERIODO_MS = 1000;
+static const uint32_t HISTORICO_SIN_HORA_MS = 120000;   // sin hora del GPS, empezar a los 2 min
+
+// ---------------------------------------------------------------- API
+void actualizarTelemetria(const FotoTelemetria& f) {
+  if (!activa) return;
+  portENTER_CRITICAL(&mux);
+  foto = f;
+  hayFoto = true;
+  portEXIT_CRITICAL(&mux);
+}
+
+void telemetriaIdSesion(const char* id, bool definitivo) {
+  portENTER_CRITICAL(&mux);
+  strlcpy(idSesion, id, sizeof(idSesion));
+  idDefinitivo = definitivo;
+  portEXIT_CRITICAL(&mux);
+}
+
+int16_t estadoTelemetria() { return activa ? estado : 0; }
+
+void imprimirTelemetria() {
+  if (!activa) { Serial.println("         Telemetria: apagada (sin /telemetria.json)"); return; }
+  const char* txt[] = {"apagada", "sin WiFi", "WiFi OK, falla el envio", "enviando"};
+  Serial.printf("         Telemetria: %s", txt[estado]);
+  if (WiFi.status() == WL_CONNECTED) Serial.printf(" (%d dBm)", WiFi.RSSI());
+  Serial.printf(", %lu envios, %lu fallos, ultimo %lu ms (HTTP %d)\n",
+                (unsigned long)nOk, (unsigned long)nFallos, (unsigned long)durUltimo, ultimoCodigo);
+  Serial.printf("         Memoria: libre %lu, minimo %lu, bloque mayor %lu bytes\n",
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
+                (unsigned long)ESP.getMaxAllocHeap());
+}
+
+// ---------------------------------------------------------------- envio
+// Anade texto al cuerpo sin pasarse del tamano.
+struct Cuerpo {
+  char buf[1500];
+  size_t n = 0;
+  void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+    if (n >= sizeof(buf)) return;
+    va_list a;
+    va_start(a, fmt);
+    int r = vsnprintf(buf + n, sizeof(buf) - n, fmt, a);
+    va_end(a);
+    if (r > 0) n = min(sizeof(buf), n + (size_t)r);
+  }
+  bool lleno() const { return n >= sizeof(buf) - 1; }
+};
+
+static void tarea(void*) {
+  WiFiClientSecure cliente;
+  cliente.setInsecure();               // sin comprobar el certificado: asi no caduca nunca
+  HTTPClient http;
+  http.setReuse(true);                 // mantener la conexion abierta entre envios
+  http.setTimeout(4000);
+  http.setConnectTimeout(4000);
+
+  static char url[256];
+  snprintf(url, sizeof(url), "%s/.json?auth=%s", cfgUrl, cfgSecreto);
+
+  static Cuerpo c;
+  uint16_t vueltaEnviada = 0;
+  char infoEnviadaPara[24] = "";
+  uint8_t fallosSeguidos = 0;
+  TickType_t siguiente = xTaskGetTickCount();
+
+  for (;;) {
+    vTaskDelayUntil(&siguiente, pdMS_TO_TICKS(PERIODO_MS));
+    if (WiFi.status() != WL_CONNECTED) { estado = 1; continue; }
+
+    FotoTelemetria f;
+    char id[24];
+    bool hay, definitivo;
+    portENTER_CRITICAL(&mux);
+    f = foto; hay = hayFoto;
+    strlcpy(id, idSesion, sizeof(id)); definitivo = idDefinitivo;
+    portEXIT_CRITICAL(&mux);
+    if (!hay) continue;
+    bool historico = id[0] && (definitivo || f.ms > HISTORICO_SIN_HORA_MS);
+
+    // Un solo PATCH con varias rutas (multi-path update de Firebase)
+    c.n = 0;
+    c.add("{\"live\":{\"ses\":\"%s\",\"up\":%lu,\"ts\":{\".sv\":\"timestamp\"},"
+          "\"fix\":%u,\"sats\":%u,\"lat\":%.6f,\"lon\":%.6f,\"v\":%.1f,\"rb\":%.0f,"
+          "\"rpm\":%.0f,\"p\":%.2f,\"t\":%.1f,\"m\":%.2f,\"mv\":%d,"
+          "\"ce\":%u,\"vc\":%lu,\"ult\":%lu,\"mej\":%lu,\"n\":%u,\"d\":%ld,\"dv\":%d,"
+          "\"sd\":%d,\"heap\":%lu,\"rssi\":%d}",
+          id, (unsigned long)f.ms, f.fix, f.sats, f.lat, f.lon, f.velKmh, f.rumbo,
+          f.rpm, f.presion, f.temp, f.margen, f.margenValido ? 1 : 0,
+          f.cronoEstado, (unsigned long)f.vueltaCursoMs, (unsigned long)f.ultimaMs,
+          (unsigned long)f.mejorMs, f.vuelta, (long)f.deltaMs, f.deltaValida ? 1 : 0,
+          f.estadoSD, (unsigned long)ESP.getFreeHeap(), WiFi.RSSI());
+    bool conInfo = false, conVuelta = false;
+    if (historico) {
+      // punto del historico: [lat, lon, km/h, rpm, bar, C, margen, vuelta en curso ms, n vuelta]
+      c.add(",\"sesiones/%s/p/%lu\":[%.6f,%.6f,%.1f,%.0f,%.2f,%.1f,%.2f,%lu,%u]",
+            id, (unsigned long)(f.ms / 1000), f.lat, f.lon, f.velKmh, f.rpm, f.presion,
+            f.temp, f.margenValido ? f.margen : 0.0f, (unsigned long)f.vueltaCursoMs, f.vuelta);
+      double m[4];
+      if (strcmp(infoEnviadaPara, id) != 0 && cronoMeta(m)) {
+        c.add(",\"sesiones/%s/info\":{\"circuito\":\"%s\",\"meta\":[%.7f,%.7f,%.7f,%.7f],"
+              "\"inicio\":{\".sv\":\"timestamp\"}}", id, crono.circuito, m[0], m[1], m[2], m[3]);
+        conInfo = true;
+      }
+      if (f.vuelta > 1 && f.ultimaMs > 0 && vueltaEnviada != f.vuelta) {
+        c.add(",\"sesiones/%s/vueltas/%u\":%lu", id, f.vuelta - 1, (unsigned long)f.ultimaMs);
+        conVuelta = true;
+      }
+    }
+    c.add("}");
+    if (c.lleno()) { nFallos++; continue; }   // no deberia pasar
+
+    uint32_t t0 = millis();
+    int codigo = -1;
+    if (http.begin(cliente, url)) {
+      http.addHeader("Content-Type", "application/json");
+      codigo = http.sendRequest("PATCH", (uint8_t*)c.buf, c.n);
+      if (codigo > 0) http.getString();       // vaciar la respuesta para reutilizar la conexion
+      http.end();
+    }
+    durUltimo = millis() - t0;
+    ultimoCodigo = codigo;
+    if (codigo == 200) {
+      nOk++;
+      msUltimoOk = millis();
+      estado = 3;
+      fallosSeguidos = 0;
+      if (conInfo) strlcpy(infoEnviadaPara, id, sizeof(infoEnviadaPara));
+      if (conVuelta) vueltaEnviada = f.vuelta;
+    } else {
+      nFallos++;
+      estado = 2;
+      if (++fallosSeguidos >= 3) { cliente.stop(); fallosSeguidos = 0; }   // empezar de cero
+    }
+  }
+}
+
+// ---------------------------------------------------------------- arranque
+bool iniciarTelemetria(fs::FS& fs) {
+  File f = fs.open("/telemetria.json");
+  if (!f) { Serial.println("Telemetria: sin /telemetria.json en la SD, apagada"); return false; }
+  JsonDocument doc;
+  DeserializationError e = deserializeJson(doc, f);
+  f.close();
+  if (e) { Serial.printf("Telemetria: /telemetria.json mal escrito (%s), apagada\n", e.c_str()); return false; }
+  strlcpy(cfgSsid, doc["wifi"] | "", sizeof(cfgSsid));
+  strlcpy(cfgClaveWifi, doc["clave_wifi"] | "", sizeof(cfgClaveWifi));
+  strlcpy(cfgUrl, doc["firebase"] | "", sizeof(cfgUrl));
+  strlcpy(cfgSecreto, doc["secreto"] | "", sizeof(cfgSecreto));
+  size_t l = strlen(cfgUrl);
+  while (l && cfgUrl[l - 1] == '/') cfgUrl[--l] = 0;
+  if (!cfgSsid[0] || !cfgUrl[0] || !cfgSecreto[0]) {
+    Serial.println("Telemetria: faltan wifi, firebase o secreto en /telemetria.json, apagada");
+    return false;
+  }
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(true);                 // obligatorio con el Bluetooth encendido
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(cfgSsid, cfgClaveWifi);
+  activa = true;
+  estado = 1;
+  xTaskCreatePinnedToCore(tarea, "telemetria", 10240, nullptr, 1, nullptr, 0);
+  Serial.printf("Telemetria: conectando a la WiFi \"%s\"\n", cfgSsid);
+  return true;
+}

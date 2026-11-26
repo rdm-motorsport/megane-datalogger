@@ -16,6 +16,7 @@ static const int MAX_CIRCUITOS = 16;
 static Circuito circuitos[MAX_CIRCUITOS];
 static int nCircuitos = 0;
 static const double DIST_ELEGIR_M = 1500;
+static int elegido = -1;
 
 int cargarCircuitos(fs::FS& fs) {
   nCircuitos = 0;
@@ -72,6 +73,7 @@ static bool elegirCircuito(double lat, double lon) {
     if (d < dMejor) { dMejor = d; mejor = i; }
   }
   if (mejor < 0) return false;
+  elegido = mejor;
   const Circuito& c = circuitos[mejor];
   lat0 = (c.aLat + c.bLat) / 2; lon0 = (c.aLon + c.bLon) / 2;
   ky = M_POR_GRADO; kx = M_POR_GRADO * cos(lat0 * DEG_TO_RAD);
@@ -161,6 +163,13 @@ static void empezarVuelta(uint32_t itow, bool preciso, float xm, float ym) {
   idxRef = 0;
   siguiendo = true;                            // la vuelta empieza en el punto 0 de la mejor
   crono.deltaValida = false;
+}
+
+bool cronoMeta(double m[4]) {
+  if (elegido < 0) return false;
+  const Circuito& c = circuitos[elegido];
+  m[0] = c.aLat; m[1] = c.aLon; m[2] = c.bLat; m[3] = c.bLon;
+  return true;
 }
 
 void formatoVuelta(uint32_t ms, char* out, size_t n) {

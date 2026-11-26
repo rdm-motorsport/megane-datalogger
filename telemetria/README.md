@@ -1,0 +1,77 @@
+# Telemetría al box
+
+El datalogger manda una vez por segundo su estado a **Firebase Realtime Database** (plan gratuito Spark) por la WiFi del móvil de RealDash. En el box se abre una página web (ordenador o móvil) que se actualiza sola.
+
+```
+ESP32 --WiFi--> móvil (punto de acceso) --4G--> Firebase <-- página del box (navegador)
+```
+
+## Qué se ve en el box (`web/index.html`)
+
+- Vuelta en curso, diferencia con la mejor, última y mejor vuelta, velocidad.
+- Presión y temperatura de aceite, rpm. **Alarma** (banner rojo) si el margen de presión es negativo con el motor en marcha, y aviso de la última vez que pasó.
+- Mapa con foto aérea: el coche, la vuelta en curso y las anteriores.
+- Tabla de vueltas de la sesión.
+- Estado del datalogger: GPS, SD, señal WiFi, memoria libre.
+
+Demostración sin Firebase, con la sesión simulada de Kotarr: `index.html?demo=1` (`&x=5` para ir 5 veces más rápido). Hay que abrirla desde un servidor (Firebase Hosting o `python -m http.server` en `web/`), no con doble clic.
+
+## Qué se guarda en Firebase
+
+| Ruta | Contenido |
+|---|---|
+| `/live` | último estado (se sobrescribe cada segundo) |
+| `/sesiones/<AAAAMMDD_HHMMSS>/info` | circuito, línea de meta, hora de inicio |
+| `/sesiones/<…>/p/<segundo>` | un punto por segundo: lat, lon, km/h, rpm, bar, °C, margen, vuelta en curso (ms), nº de vuelta |
+| `/sesiones/<…>/vueltas/<n>` | tiempo de cada vuelta (ms) |
+
+Unos 2 MB por cada 3 horas. El plan gratuito da 1 GB de almacenamiento y 10 GB/mes de descarga.
+
+La sesión se llama como los ficheros de la SD (hora de arranque, del GPS). Sin hora del GPS, el histórico empieza a los 2 minutos con el nombre `log_NNNN`.
+
+## Puesta en marcha
+
+### 1. Crear el proyecto de Firebase (una vez)
+
+1. https://console.firebase.google.com con la cuenta de Google personal → **Añadir proyecto** (sin Google Analytics).
+2. **Compilación → Realtime Database → Crear base de datos**, ubicación **Bélgica (europe-west1)**, en **modo bloqueado**.
+3. Copiar la URL de la base de datos (`https://…europe-west1.firebasedatabase.app`).
+4. **Configuración del proyecto → Cuentas de servicio → Secretos de la base de datos → Mostrar**: ese es el `secreto` del ESP32. Solo va en la microSD; no se sube al repo ni se pega en ningún sitio.
+
+### 2. Publicar la página y las reglas
+
+Desde WSL, en esta carpeta (`telemetria/`):
+
+```
+npm install -g firebase-tools
+firebase login
+firebase use --add            # elegir el proyecto
+firebase deploy               # reglas de la base de datos + página
+```
+
+Poner la URL de la base de datos en `DB_DEFECTO` de `web/index.html` antes del `deploy` (o abrir la página con `?db=URL`).
+
+Reglas (`database.rules.json`): todo el mundo puede **leer** `/live` y `/sesiones` (cualquiera con el enlace); **nadie puede escribir** salvo con el secreto (el ESP32).
+
+### 3. Configurar el ESP32
+
+Copiar `telemetria.ejemplo.json` a la raíz de la microSD como **`/telemetria.json`** y rellenarlo:
+
+- `wifi` / `clave_wifi`: el punto de acceso del móvil de RealDash (2,4 GHz; el ESP32 no ve 5 GHz).
+- `firebase`: la URL de la base de datos.
+- `secreto`: el secreto de la base de datos.
+
+Sin ese fichero la WiFi ni se enciende y el datalogger funciona como siempre.
+
+## Comprobaciones (monitor serie, una vez por segundo)
+
+```
+Telemetria: enviando (-61 dBm), 342 envios, 0 fallos, ultimo 180 ms (HTTP 200)
+Memoria: libre 61234, minimo 48012, bloque mayor 30708 bytes
+```
+
+- **Memoria**: es lo que más preocupa con Bluetooth + WiFi + HTTPS a la vez. El log de la SD lleva una columna `heap` con la memoria libre en cada línea. Si el mínimo baja de ~20 KB o el bloque mayor de ~16 KB, el HTTPS empezará a fallar.
+- **Bluetooth**: comprobar en RealDash que todo sigue fluido.
+- En RealDash, **MEGANE: Telemetria** (trama 3208): 0 apagada, 1 sin WiFi, 2 falla el envío, 3 enviando.
+
+Si el Bluetooth o la memoria van justos, el plan B es un segundo ESP32 (ESP32-C3) solo para la telemetría, conectado al principal por un cable serie (GPIO25). La página y Firebase sirven igual.

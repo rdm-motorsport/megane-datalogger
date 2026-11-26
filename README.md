@@ -135,7 +135,7 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
 | 3205 | 5 Hz | GPS: velocidad, G lateral, G longitudinal, guiñada |
 | 3206 | 1 Hz | GPS: fix (−1 = no llegan datos), satélites, fusión de la IMU, precisión (diagnóstico) |
 | 3207 | 10 Hz | cronómetro: vuelta en curso, diferencia con la mejor (s), diferencia válida, estado (0 sin circuito, 1 esperando meta, 2 cronometrando) |
-| 3208 | 1 Hz | cronómetro: última vuelta, mejor vuelta, número de vuelta |
+| 3208 | 1 Hz | cronómetro: última vuelta, mejor vuelta, número de vuelta; estado de la telemetría (0 apagada, 1 sin WiFi, 2 falla el envío, 3 enviando) |
 
 Las tensiones crudas y el diagnóstico de la NTC (antes 3201 y 3202) ya no se mandan: están en el log de la microSD. Las tramas de diagnóstico van a 1 Hz porque enviarlo todo a 20 Hz satura el Bluetooth. Las tramas de cada ciclo se mandan juntas en una sola escritura.
 
@@ -146,6 +146,10 @@ Las tensiones crudas y el diagnóstico de la NTC (antes 3201 y 3202) ya no se ma
 - Calcula la vuelta igual que el visor: cruce de la trayectoria con la meta, con la hora interpolada del GPS. La **diferencia con la mejor** compara, en cada posición, el tiempo con el de la mejor vuelta en el mismo punto de la pista.
 - Solo cuenta como mejor una vuelta con las dos pasadas por meta precisas (menos de 400 ms entre posiciones). La mejor se pierde al apagar.
 - Probado con la sesión simulada de Kotarr: error ≤ 0,03 s en el tiempo por vuelta.
+
+### Telemetría al box
+
+Opcional: con `/telemetria.json` en la microSD, el ESP32 se conecta por WiFi al móvil y manda el estado una vez por segundo a Firebase; en el box se ve en una página web. Todo en [`telemetria/README.md`](telemetria/README.md).
 
 ## Calibración
 

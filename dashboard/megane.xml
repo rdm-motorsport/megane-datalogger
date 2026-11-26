@@ -52,6 +52,7 @@
       <value name="MEGANE: Ultima vuelta" offset="0" length="2" conversion="V/100" units="time" rangeMin="0" rangeMax="600"></value>
       <value name="MEGANE: Mejor vuelta" offset="2" length="2" conversion="V/100" units="time" rangeMin="0" rangeMax="600"></value>
       <value name="MEGANE: Numero de vuelta" offset="4" length="2" rangeMin="0" rangeMax="500"></value>
+      <value name="MEGANE: Telemetria" offset="6" length="2" rangeMin="0" rangeMax="3"></value>
     </frame>
   </frames>
 </RealDashCAN>

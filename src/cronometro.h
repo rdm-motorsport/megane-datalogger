@@ -40,5 +40,8 @@ void cronoNuevaPosicion();
 // Tiempo de la vuelta en curso, extrapolado al instante actual (0 si no cronometra).
 uint32_t cronoVueltaEnCursoMs();
 
+// Meta del circuito elegido (sin alargar): aLat, aLon, bLat, bLon. false si no hay.
+bool cronoMeta(double m[4]);
+
 // "1:31.23"
 void formatoVuelta(uint32_t ms, char* out, size_t n);

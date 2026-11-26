@@ -4,6 +4,7 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <esp_system.h>
 
 static char cfgSsid[33], cfgClaveWifi[65], cfgUrl[128], cfgSecreto[96];
 static bool activa = false;
@@ -17,6 +18,7 @@ static bool idDefinitivo = false;
 static volatile int16_t estado = 0;
 static volatile uint32_t nOk = 0, nFallos = 0, msUltimoOk = 0, durUltimo = 0;
 static volatile int ultimoCodigo = 0;
+static volatile uint32_t nCaidasWifi = 0, pilaLibre = 0;
 
 static const uint32_t PERIODO_MS = 1000;
 static const uint32_t HISTORICO_SIN_HORA_MS = 120000;   // sin hora del GPS, empezar a los 2 min
@@ -39,6 +41,22 @@ void telemetriaIdSesion(const char* id, bool definitivo) {
 
 int16_t estadoTelemetria() { return activa ? estado : 0; }
 
+const char* motivoArranque() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:   return "encendido";
+    case ESP_RST_EXT:       return "externo";
+    case ESP_RST_SW:        return "software";
+    case ESP_RST_PANIC:     return "panico";        // el programa se colgo (excepcion)
+    case ESP_RST_INT_WDT:   return "wdt_int";       // una interrupcion tardo demasiado
+    case ESP_RST_TASK_WDT:  return "wdt_tarea";     // una tarea no solto el procesador
+    case ESP_RST_WDT:       return "wdt";
+    case ESP_RST_DEEPSLEEP: return "sueno";
+    case ESP_RST_BROWNOUT:  return "brownout";      // bajo la alimentacion
+    case ESP_RST_SDIO:      return "sdio";
+    default:                return "desconocido";
+  }
+}
+
 void imprimirTelemetria() {
   if (!activa) { Serial.println("         Telemetria: apagada (sin /telemetria.json)"); return; }
   const char* txt[] = {"apagada", "sin WiFi", "WiFi OK, falla el envio", "enviando"};
@@ -46,15 +64,16 @@ void imprimirTelemetria() {
   if (WiFi.status() == WL_CONNECTED) Serial.printf(" (%d dBm)", WiFi.RSSI());
   Serial.printf(", %lu envios, %lu fallos, ultimo %lu ms (HTTP %d)\n",
                 (unsigned long)nOk, (unsigned long)nFallos, (unsigned long)durUltimo, ultimoCodigo);
-  Serial.printf("         Memoria: libre %lu, minimo %lu, bloque mayor %lu bytes\n",
+  Serial.printf("         Memoria: libre %lu, minimo %lu, bloque mayor %lu bytes; pila envio libre %lu; caidas WiFi %lu\n",
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
-                (unsigned long)ESP.getMaxAllocHeap());
+                (unsigned long)ESP.getMaxAllocHeap(), (unsigned long)pilaLibre,
+                (unsigned long)nCaidasWifi);
 }
 
 // ---------------------------------------------------------------- envio
 // Anade texto al cuerpo sin pasarse del tamano.
 struct Cuerpo {
-  char buf[1500];
+  char buf[2000];
   size_t n = 0;
   void add(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
     if (n >= sizeof(buf)) return;
@@ -82,11 +101,16 @@ static void tarea(void*) {
   uint16_t vueltaEnviada = 0;
   char infoEnviadaPara[24] = "";
   uint8_t fallosSeguidos = 0;
+  bool estabaConectada = false;
   TickType_t siguiente = xTaskGetTickCount();
 
   for (;;) {
     vTaskDelayUntil(&siguiente, pdMS_TO_TICKS(PERIODO_MS));
-    if (WiFi.status() != WL_CONNECTED) { estado = 1; continue; }
+    pilaLibre = uxTaskGetStackHighWaterMark(nullptr);   // bytes que nunca se han usado
+    bool conectada = WiFi.status() == WL_CONNECTED;
+    if (estabaConectada && !conectada) nCaidasWifi++;
+    estabaConectada = conectada;
+    if (!conectada) { estado = 1; continue; }
 
     FotoTelemetria f;
     char id[24];
@@ -110,16 +134,33 @@ static void tarea(void*) {
           f.cronoEstado, (unsigned long)f.vueltaCursoMs, (unsigned long)f.ultimaMs,
           (unsigned long)f.mejorMs, f.vuelta, (long)f.deltaMs, f.deltaValida ? 1 : 0,
           f.estadoSD, (unsigned long)ESP.getFreeHeap(), WiFi.RSSI());
+    // Diagnostico (ver telemetria/README.md): en /live/dg y, con historico, en /sesiones/<id>/dg/<seg>
+    static char dg[400];
+    snprintf(dg, sizeof(dg),
+             "{\"heap\":%lu,\"hmin\":%lu,\"hblq\":%lu,\"pila\":%lu,"
+             "\"lps\":%u,\"lmax\":%u,\"sd\":%u,\"btw\":%u,\"btf\":%lu,\"bt\":%d,\"btd\":%u,"
+             "\"gps\":%u,\"gerr\":%lu,\"rssi\":%d,\"wcaida\":%lu,\"http\":%lu,\"cod\":%d,"
+             "\"ok\":%lu,\"fal\":%lu,\"arr\":\"%s\"}",
+             (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
+             (unsigned long)ESP.getMaxAllocHeap(), (unsigned long)pilaLibre,
+             f.loopsS, f.trabajoMaxMs, f.sdMaxMs, f.btMaxMs, (unsigned long)f.btFallos,
+             f.bt ? 1 : 0, f.btDesconexiones, f.gpsS, (unsigned long)f.gpsErrores, WiFi.RSSI(),
+             (unsigned long)nCaidasWifi, (unsigned long)durUltimo, ultimoCodigo,
+             (unsigned long)nOk, (unsigned long)nFallos, motivoArranque());
+    c.n--;                                   // quitar la } de live para meter dg dentro
+    c.add(",\"dg\":%s}", dg);
     bool conInfo = false, conVuelta = false;
     if (historico) {
       // punto del historico: [lat, lon, km/h, rpm, bar, C, margen, vuelta en curso ms, n vuelta]
       c.add(",\"sesiones/%s/p/%lu\":[%.6f,%.6f,%.1f,%.0f,%.2f,%.1f,%.2f,%lu,%u]",
             id, (unsigned long)(f.ms / 1000), f.lat, f.lon, f.velKmh, f.rpm, f.presion,
             f.temp, f.margenValido ? f.margen : 0.0f, (unsigned long)f.vueltaCursoMs, f.vuelta);
+      c.add(",\"sesiones/%s/dg/%lu\":%s", id, (unsigned long)(f.ms / 1000), dg);
       double m[4];
       if (strcmp(infoEnviadaPara, id) != 0 && cronoMeta(m)) {
         c.add(",\"sesiones/%s/info\":{\"circuito\":\"%s\",\"meta\":[%.7f,%.7f,%.7f,%.7f],"
-              "\"inicio\":{\".sv\":\"timestamp\"}}", id, crono.circuito, m[0], m[1], m[2], m[3]);
+              "\"inicio\":{\".sv\":\"timestamp\"},\"arranque\":\"%s\",\"fw\":\"%s %s\"}",
+              id, crono.circuito, m[0], m[1], m[2], m[3], motivoArranque(), __DATE__, __TIME__);
         conInfo = true;
       }
       if (f.vuelta > 1 && f.ultimaMs > 0 && vueltaEnviada != f.vuelta) {

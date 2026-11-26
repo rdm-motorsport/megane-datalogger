@@ -208,8 +208,23 @@ void enviarFrame(unsigned long id, const byte* datos) {
   nTx += 16;
 }
 
+// Diagnostico: se acumula durante un segundo y se publica en diagUltimo.
+struct Diag {
+  uint16_t loops = 0, trabajoMaxMs = 0, sdMaxMs = 0, btMaxMs = 0, gps = 0;
+};
+Diag diagAcum, diagUltimo;
+uint32_t btFallos = 0;
+uint16_t btDesconexiones = 0;
+uint16_t msBtUltimo = 0, msSdUltimo = 0, msTrabajoUltimo = 0;   // del loop anterior, para el log
+
 void enviarTramas() {
-  if (nTx) SerialBT.write(bufTx, nTx);
+  if (nTx) {
+    uint32_t t0 = millis();
+    size_t n = SerialBT.write(bufTx, nTx);   // si la cola del BT esta llena, espera hasta 1 s
+    msBtUltimo = millis() - t0;
+    if (n != nTx) btFallos++;
+    if (msBtUltimo > diagAcum.btMaxMs) diagAcum.btMaxMs = msBtUltimo;
+  }
   nTx = 0;
 }
 
@@ -253,7 +268,7 @@ void setup() {
     regDatos.abrir(*fs, ruta,
         "ms,presion_bar,temp_c,rpm,rpm_cruda,periodo_us,descartados,"
         "p_esperada_bar,margen_bar,rail5_v,rail3v3_v,a0_v,a1_v,a2_v,a3_v,"
-        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt,heap");
+        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt,heap,trabajo_ms,sd_ms,bt_ms");
     if (LOG_PULSOS) {
       snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
       regPulsos.abrir(*fs, ruta, "t_us");
@@ -281,6 +296,7 @@ void setup() {
   Serial.print(" - "); Serial.print(PULSOS_POR_VUELTA);
   Serial.println(" pulsos/vuelta");
   Serial.println("Bluetooth activo como RDM-Motorsport");
+  Serial.printf("Arranque por: %s\n", motivoArranque());
 }
 
 // ==========================================================
@@ -409,6 +425,7 @@ void detenerGrabacion() {
 
 // ==========================================================
 void loop() {
+  uint32_t tLoop = millis();
   actualizarRpm();
 
   // ---------- Lectura de los 4 canales ----------
@@ -456,12 +473,14 @@ void loop() {
 
   // ---------- Registro ----------
   regDatos.printf("%lu,%.3f,%.2f,%.0f,%.0f,%lu,%lu,%.3f,%.3f,%.4f,%.4f,"
-                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d,%lu\n",
+                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d,%lu,%u,%u,%u\n",
                   millis(), presionFilt, tempFilt, rpmFilt, rpm,
                   (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
                   pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
                   psi, rNTC, temp, SerialBT.hasClient() ? 1 : 0,
-                  (unsigned long)ESP.getFreeHeap());
+                  (unsigned long)ESP.getFreeHeap(),
+                  msTrabajoUltimo, msSdUltimo, msBtUltimo);   // tiempos del loop anterior
+  msSdUltimo = 0;
 
   ponerFechaConGps();
 
@@ -477,6 +496,10 @@ void loop() {
     f.ultimaMs = crono.ultimaMs; f.mejorMs = crono.mejorMs; f.vuelta = crono.vuelta;
     f.deltaMs = crono.deltaMs; f.deltaValida = crono.deltaValida;
     f.estadoSD = estadoSD();
+    f.loopsS = diagUltimo.loops; f.trabajoMaxMs = diagUltimo.trabajoMaxMs;
+    f.sdMaxMs = diagUltimo.sdMaxMs; f.btMaxMs = diagUltimo.btMaxMs; f.gpsS = diagUltimo.gps;
+    f.btFallos = btFallos; f.btDesconexiones = btDesconexiones;
+    f.gpsErrores = gnss.nErrores; f.bt = SerialBT.hasClient();
     actualizarTelemetria(f);
   }
 
@@ -486,10 +509,16 @@ void loop() {
     regDatos.volcar();
     regPulsos.volcar();
     regGps.volcar();
+    msSdUltimo = millis() - ultimoVolcado;
+    if (msSdUltimo > diagAcum.sdMaxMs) diagAcum.sdMaxMs = msSdUltimo;
   }
 
   // ---------- Envio a RealDash ----------
-  if (SerialBT.hasClient()) {
+  static bool btAntes = false;
+  bool btAhora = SerialBT.hasClient();
+  if (btAntes && !btAhora) btDesconexiones++;
+  btAntes = btAhora;
+  if (btAhora) {
     byte datos[8];
 
     // 3200 - valores calculados y filtrados
@@ -626,6 +655,10 @@ void loop() {
     } else {
       Serial.println("         GPS: no conectado");
     }
+    Serial.printf("         Diag: loop %u/s, mas lento %u ms, SD max %u ms, BT max %u ms, "
+                  "BT rechazos %lu, BT desconexiones %u, GPS %u/s\n",
+                  diagUltimo.loops, diagUltimo.trabajoMaxMs, diagUltimo.sdMaxMs,
+                  diagUltimo.btMaxMs, (unsigned long)btFallos, btDesconexiones, diagUltimo.gps);
     imprimirTelemetria();
     if (crono.estado == 0) {
       Serial.println("         Cronometro: sin circuito (falta /circuitos en la SD o no hay meta cerca)");
@@ -640,6 +673,19 @@ void loop() {
     }
 
     Serial.println("-----------------------------------------------");
+  }
+
+  // ---------- Diagnostico: cerrar la ventana de 1 s ----------
+  msTrabajoUltimo = millis() - tLoop;
+  diagAcum.loops++;
+  if (msTrabajoUltimo > diagAcum.trabajoMaxMs) diagAcum.trabajoMaxMs = msTrabajoUltimo;
+  static uint32_t inicioVentana = 0, pvtAntes = 0;
+  if (millis() - inicioVentana >= 1000) {
+    inicioVentana = millis();
+    diagAcum.gps = gnss.nPvt - pvtAntes;
+    pvtAntes = gnss.nPvt;
+    diagUltimo = diagAcum;
+    diagAcum = Diag();
   }
 
   // Espera de ~30 ms (loop a ~20-25 Hz) atendiendo el GPS y los comandos.

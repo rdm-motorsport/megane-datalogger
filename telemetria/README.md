@@ -18,6 +18,10 @@ ESP32 --WiFi--> móvil (punto de acceso) --4G--> Firebase <-- página del box (n
 - Tabla de vueltas de la sesión.
 - Estado del datalogger: GPS, SD, señal WiFi, memoria libre.
 
+## Salud del datalogger (`web/estado.html`)
+
+Página aparte, para diagnosticar sin llenar la del box: https://rdm-telemetria.web.app/estado.html (`?ses=<id>` para una sesión concreta). Muestra el estado ahora con marcas *bien / vigilar / mal* (umbrales provisionales, en `UMBRALES`), los eventos de la sesión (desconexiones de RealDash, caídas de WiFi, envíos fallidos, picos lentos) y gráficas por segundo.
+
 Demostración sin Firebase, con la sesión simulada de Kotarr: `index.html?demo=1` (`&x=5` para ir 5 veces más rápido). Hay que abrirla desde un servidor (Firebase Hosting o `python -m http.server` en `web/`), no con doble clic.
 
 ## Qué se guarda en Firebase
@@ -28,8 +32,25 @@ Demostración sin Firebase, con la sesión simulada de Kotarr: `index.html?demo=
 | `/sesiones/<AAAAMMDD_HHMMSS>/info` | circuito, línea de meta, hora de inicio |
 | `/sesiones/<…>/p/<segundo>` | un punto por segundo: lat, lon, km/h, rpm, bar, °C, margen, vuelta en curso (ms), nº de vuelta |
 | `/sesiones/<…>/vueltas/<n>` | tiempo de cada vuelta (ms) |
+| `/sesiones/<…>/dg/<segundo>` | diagnóstico (ver abajo); el último también va en `/live/dg` |
 
-Unos 2 MB por cada 3 horas. El plan gratuito da 1 GB de almacenamiento y 10 GB/mes de descarga.
+Campos del diagnóstico (valores del último segundo completo salvo los acumulados):
+
+| Campo | Qué es |
+|---|---|
+| `heap`, `hmin`, `hblq` | memoria libre ahora, mínimo desde el arranque, bloque contiguo mayor (bytes) |
+| `pila` | pila libre de la tarea de envío (bytes; nunca usada) |
+| `lps`, `lmax` | vueltas del loop por segundo; la más lenta sin contar la espera de 30 ms (ms) |
+| `sd` | volcado a la microSD más lento (ms) |
+| `btw`, `btf`, `bt`, `btd` | `SerialBT.write` más lento (ms; si la cola está llena espera hasta 1 s), escrituras rechazadas (acum.), RealDash conectado, desconexiones (acum.) |
+| `gps`, `gerr` | posiciones recibidas por segundo, tramas con checksum mal (acum.) |
+| `rssi`, `wcaida` | señal WiFi (dBm), caídas de WiFi (acum.) |
+| `http`, `cod`, `ok`, `fal` | duración y código del último envío, envíos bien y fallidos (acum.) |
+| `arr` | motivo del último arranque: `encendido`, `brownout`, `panico`, `wdt_tarea`… |
+
+`info` lleva además `arranque` (motivo) y `fw` (fecha de compilación del firmware).
+
+Unos 5 MB por cada 3 horas con el diagnóstico. El plan gratuito da 1 GB de almacenamiento y 10 GB/mes de descarga.
 
 La sesión se llama como los ficheros de la SD (hora de arranque, del GPS). Sin hora del GPS, el histórico empieza a los 2 minutos con el nombre `log_NNNN`.
 
@@ -71,8 +92,11 @@ Sin ese fichero la WiFi ni se enciende y el datalogger funciona como siempre.
 
 ```
 Telemetria: enviando (-61 dBm), 342 envios, 0 fallos, ultimo 180 ms (HTTP 200)
-Memoria: libre 61234, minimo 48012, bloque mayor 30708 bytes
+Memoria: libre 61234, minimo 48012, bloque mayor 30708 bytes; pila envio libre 4100; caidas WiFi 0
+Diag: loop 22/s, mas lento 27 ms, SD max 14 ms, BT max 0 ms, BT rechazos 0, BT desconexiones 0, GPS 10/s
 ```
+
+El log de la SD lleva además, en cada línea, `trabajo_ms`, `sd_ms` y `bt_ms` del loop anterior (sin WiFi también queda registro).
 
 - **Memoria**: es lo que más preocupa con Bluetooth + WiFi + HTTPS a la vez. El log de la SD lleva una columna `heap` con la memoria libre en cada línea. Si el mínimo baja de ~20 KB o el bloque mayor de ~16 KB, el HTTPS empezará a fallar.
 - **Bluetooth**: comprobar en RealDash que todo sigue fluido.

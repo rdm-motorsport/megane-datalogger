@@ -6,6 +6,10 @@ El datalogger manda una vez por segundo su estado a **Firebase Realtime Database
 ESP32 --WiFi--> móvil (punto de acceso) --4G--> Firebase <-- página del box (navegador)
 ```
 
+**Proyecto:** `rdm-telemetria` (cuenta personal de Ray).
+- Página: **https://rdm-telemetria.web.app**
+- Base de datos: `https://rdm-telemetria-default-rtdb.europe-west1.firebasedatabase.app` (Bélgica)
+
 ## Qué se ve en el box (`web/index.html`)
 
 - Vuelta en curso, diferencia con la mejor, última y mejor vuelta, velocidad.

@@ -129,7 +129,7 @@ const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const params = new URLSearchParams(location.search);
 // Direccion de la base de datos (se rellena al crear el proyecto de Firebase)
-const DB_DEFECTO = '';
+const DB_DEFECTO = 'https://rdm-telemetria-default-rtdb.europe-west1.firebasedatabase.app';
 const DB = (params.get('db') || DB_DEFECTO).replace(/\/+$/, '');
 const DEMO = params.has('demo');
 

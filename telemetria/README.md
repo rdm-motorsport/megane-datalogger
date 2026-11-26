@@ -18,6 +18,16 @@ ESP32 --WiFi--> móvil (punto de acceso) --4G--> Firebase <-- página del box (n
 - Tabla de vueltas de la sesión.
 - Estado del datalogger: GPS, SD, señal WiFi, memoria libre.
 
+## Mensajes al piloto
+
+En la página del box, botones **BOX, AZUL, AMARILLA, VAMOS!** y texto libre (máx. 30 caracteres). Se muestran **10 s** en RealDash y se borran.
+
+- La página escribe `/mensaje` = `{txt, id, ts, pin}`. Las reglas solo dejan escribir si `pin` coincide con `/config/pin`, que no se puede leer desde fuera y **no está en el repo**. La página pide el PIN la primera vez y lo recuerda en ese navegador; si es incorrecto, lo olvida y lo vuelve a pedir.
+- El ESP32 lee `/mensaje` en cada envío (cada segundo, misma conexión HTTPS) y lo manda a RealDash en la trama de texto 3209 («MEGANE: Mensaje box»). Si llega con más de 30 s de retraso (según la hora del GPS), no se muestra.
+- Confirmación: el ESP32 pone en `/live/msg` `{id, est}` con `est` = `mostrado`, `sin_realdash` o `caducado`, y la página lo enseña.
+- En RealDash: volver a importar `megane.xml` y añadir al dashboard un indicador de **texto** con la entrada «MEGANE: Mensaje box». Sin mensaje recibe un espacio (recuadro vacío).
+- Cambiar el PIN: `firebase database:set /config/pin` con un fichero que contenga `"nuevo_pin"` (entre comillas, como texto).
+
 ## Salud del datalogger (`web/estado.html`)
 
 Página aparte, para diagnosticar sin llenar la del box: https://rdm-telemetria.web.app/estado.html (`?ses=<id>` para una sesión concreta). Muestra el estado ahora con marcas *bien / vigilar / mal* (umbrales provisionales, en `UMBRALES`), los eventos de la sesión (desconexiones de RealDash, caídas de WiFi, envíos fallidos, picos lentos) y gráficas por segundo.

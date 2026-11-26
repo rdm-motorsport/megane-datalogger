@@ -54,5 +54,9 @@
       <value name="MEGANE: Numero de vuelta" offset="4" length="2" rangeMin="0" rangeMax="500"></value>
       <value name="MEGANE: Telemetria" offset="6" length="2" rangeMin="0" rangeMax="3"></value>
     </frame>
+    <!-- 3209: mensaje del box (trama de texto '55', RealDash 1.4.1 o mas nuevo). 10 s y se borra. -->
+    <frame id="3209" timeout="5000">
+      <value name="MEGANE: Mensaje box" units="text"></value>
+    </frame>
   </frames>
 </RealDashCAN>

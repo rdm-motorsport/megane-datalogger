@@ -20,6 +20,10 @@ static volatile uint32_t nOk = 0, nFallos = 0, msUltimoOk = 0, durUltimo = 0;
 static volatile int ultimoCodigo = 0;
 static volatile uint32_t nCaidasWifi = 0, pilaLibre = 0;
 
+// Mensaje del box (lo escribe la tarea, lo lee el loop)
+static char msgTxt[96] = "";
+static uint32_t msgDesde = 0;      // millis() al recibirlo (0 = ninguno)
+
 static const uint32_t PERIODO_MS = 1000;
 static const uint32_t HISTORICO_SIN_HORA_MS = 120000;   // sin hora del GPS, empezar a los 2 min
 
@@ -40,6 +44,15 @@ void telemetriaIdSesion(const char* id, bool definitivo) {
 }
 
 int16_t estadoTelemetria() { return activa ? estado : 0; }
+
+bool mensajeBox(char* out, size_t n) {
+  bool hay;
+  portENTER_CRITICAL(&mux);
+  hay = msgDesde && millis() - msgDesde < MENSAJE_MS;
+  if (hay) strlcpy(out, msgTxt, n);
+  portEXIT_CRITICAL(&mux);
+  return hay;
+}
 
 const char* motivoArranque() {
   switch (esp_reset_reason()) {
@@ -94,8 +107,12 @@ static void tarea(void*) {
   http.setTimeout(4000);
   http.setConnectTimeout(4000);
 
-  static char url[256];
+  static char url[256], urlMsg[256];
   snprintf(url, sizeof(url), "%s/.json?auth=%s", cfgUrl, cfgSecreto);
+  snprintf(urlMsg, sizeof(urlMsg), "%s/mensaje.json?auth=%s", cfgUrl, cfgSecreto);
+  double msgVisto = -1;              // id del ultimo mensaje leido (-1 = aun no se ha leido)
+  double msgId = 0;                  // id del ultimo mensaje procesado, para confirmarlo al box
+  const char* msgEstado = "";
 
   static Cuerpo c;
   uint16_t vueltaEnviada = 0;
@@ -121,6 +138,42 @@ static void tarea(void*) {
     portEXIT_CRITICAL(&mux);
     if (!hay) continue;
     bool historico = id[0] && (definitivo || f.ms > HISTORICO_SIN_HORA_MS);
+
+    // ---- Mensaje del box: {txt, id, ts (hora del servidor, ms)} en /mensaje
+    if (http.begin(cliente, urlMsg)) {
+      int cod = http.GET();
+      if (cod == 200) {
+        JsonDocument d;
+        if (!deserializeJson(d, http.getString())) {
+          double mid = d["id"] | 0.0;
+          if (mid != 0 && mid != msgVisto) {
+            bool primera = msgVisto < 0;
+            msgVisto = mid;
+            double ts = d["ts"] | 0.0;
+            // Retraso con la hora del GPS. Sin hora, solo se aceptan los que llegan
+            // con el ESP32 ya en marcha (no uno viejo que estuviera guardado).
+            double retraso = f.epochUtc ? (f.epochUtc * 1000.0 - ts) / 1000.0 : (primera ? 1e9 : 0);
+            msgId = mid;
+            if (retraso > MENSAJE_CADUCA_S) {
+              msgEstado = "caducado";
+            } else {
+              portENTER_CRITICAL(&mux);
+              strlcpy(msgTxt, d["txt"] | "", sizeof(msgTxt));
+              msgDesde = millis();
+              if (!msgDesde) msgDesde = 1;
+              portEXIT_CRITICAL(&mux);
+              msgEstado = f.bt ? "mostrado" : "sin_realdash";
+              Serial.printf("Mensaje del box: %s\n", (const char*)(d["txt"] | ""));
+            }
+          }
+        } else if (msgVisto < 0) {
+          msgVisto = 0;                          // /mensaje vacio
+        }
+      } else if (cod > 0) {
+        http.getString();
+      }
+      http.end();
+    }
 
     // Un solo PATCH con varias rutas (multi-path update de Firebase)
     c.n = 0;
@@ -148,7 +201,9 @@ static void tarea(void*) {
              (unsigned long)nCaidasWifi, (unsigned long)durUltimo, ultimoCodigo,
              (unsigned long)nOk, (unsigned long)nFallos, motivoArranque());
     c.n--;                                   // quitar la } de live para meter dg dentro
-    c.add(",\"dg\":%s}", dg);
+    c.add(",\"dg\":%s", dg);
+    if (msgId) c.add(",\"msg\":{\"id\":%.0f,\"est\":\"%s\"}", msgId, msgEstado);
+    c.add("}");
     bool conInfo = false, conVuelta = false;
     if (historico) {
       // punto del historico: [lat, lon, km/h, rpm, bar, C, margen, vuelta en curso ms, n vuelta]

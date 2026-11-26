@@ -197,7 +197,7 @@ void ponerInt16(byte* buf, int idx, int16_t v) {
 // Las tramas de cada vuelta del loop se juntan y se mandan en UNA sola
 // escritura (enviarTramas). Muchas escrituras pequenas saturan el SPP
 // ("Write Congested") aunque el volumen sea minimo (~1 KB/s).
-byte bufTx[16 * 10];
+byte bufTx[16 * 10 + 128];   // tramas de 16 bytes + una de texto
 size_t nTx = 0;
 
 void enviarFrame(unsigned long id, const byte* datos) {
@@ -207,6 +207,17 @@ void enviarFrame(unsigned long id, const byte* datos) {
   memcpy(bufTx + nTx + 4, &id, 4);
   memcpy(bufTx + nTx + 8, datos, 8);
   nTx += 16;
+}
+
+// Trama de texto de RealDash ('55'): etiqueta, id y texto UTF-8 terminado en 0.
+void enviarTexto(unsigned long id, const char* txt) {
+  size_t l = strlen(txt) + 1;
+  if (nTx + 8 + l > sizeof(bufTx)) return;
+  const byte tag[4] = {0x55, 0x33, 0x22, 0x11};
+  memcpy(bufTx + nTx, tag, 4);
+  memcpy(bufTx + nTx + 4, &id, 4);
+  memcpy(bufTx + nTx + 8, txt, l);
+  nTx += 8 + l;
 }
 
 // Diagnostico: se acumula durante un segundo y se publica en diagUltimo.
@@ -501,6 +512,7 @@ void loop() {
     f.sdMaxMs = diagUltimo.sdMaxMs; f.btMaxMs = diagUltimo.btMaxMs; f.gpsS = diagUltimo.gps;
     f.btFallos = btFallos; f.btDesconexiones = btDesconexiones;
     f.gpsErrores = gnss.nErrores; f.bt = SerialBT.hasClient();
+    f.epochUtc = gnss.epochUtc ? gnss.epochUtc + (millis() - gnss.msEpoch) / 1000 : 0;
     actualizarTelemetria(f);
   }
 
@@ -597,6 +609,20 @@ void loop() {
       ponerInt16(datos, 4, crono.vuelta);
       ponerInt16(datos, 6, estadoTelemetria());   // 0 apagada, 1 sin WiFi, 2 falla envio, 3 OK
       enviarFrame(3208, datos);
+    }
+
+    // 3209 - mensaje del box (texto). Al cambiar y, ademas, una vez por segundo.
+    // Sin mensaje se manda un espacio (el recuadro queda vacio).
+    {
+      static char txtAnt[96] = "";
+      static unsigned long ultimoTxt = 0;
+      char txt[96];
+      if (!mensajeBox(txt, sizeof(txt)) || !txt[0]) strcpy(txt, " ");
+      if (strcmp(txt, txtAnt) != 0 || millis() - ultimoTxt > 1000) {
+        ultimoTxt = millis();
+        strlcpy(txtAnt, txt, sizeof(txtAnt));
+        enviarTexto(3209, txt);
+      }
     }
 
     // 3203 - rpm y margen de presion

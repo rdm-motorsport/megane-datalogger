@@ -75,6 +75,21 @@ td.mejor { color: var(--bien); font-weight: 700; }
 #diag b { color: var(--tinta); font-weight: 600; }
 #config { display: none; padding: 40px 16px; text-align: center; color: var(--tinta2); }
 .vacio { color: var(--tinta2); padding: 8px 0; }
+.boton { font: inherit; font-size: 13px; color: var(--tinta); background: var(--plano); border: 1px solid var(--borde);
+         border-radius: 99px; padding: 3px 12px; text-decoration: none; cursor: pointer; }
+#mensajes { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#mensajes button { font: inherit; font-weight: 700; font-size: 16px; padding: 10px 16px; border-radius: 8px; cursor: pointer;
+                   border: 1px solid var(--borde); background: var(--plano); color: var(--tinta); min-width: 84px; }
+#mensajes button:disabled { opacity: .5; cursor: default; }
+#mensajes .m-box { background: var(--tinta); color: var(--panel); }
+#mensajes .m-azul { background: #1f5fd1; color: #fff; border-color: #1f5fd1; }
+#mensajes .m-amarilla { background: #f2c200; color: #191919; border-color: #f2c200; }
+#mensajes .m-vamos { background: var(--bien); color: #fff; border-color: var(--bien); }
+#mensajes form { display: flex; gap: 8px; flex: 1 1 260px; min-width: 0; }
+#mensajes input { flex: 1; min-width: 0; font: inherit; font-size: 16px; padding: 9px 10px; border-radius: 8px;
+                  border: 1px solid var(--borde); background: var(--plano); color: var(--tinta); }
+#msgEstado { font-size: 14px; color: var(--tinta2); width: 100%; min-height: 1.3em; }
+#msgEstado.ok { color: var(--bien); } #msgEstado.mal { color: var(--mal); }
 </style>
 </head>
 <body>
@@ -84,11 +99,23 @@ td.mejor { color: var(--bien); font-weight: 700; }
   <span id="sesion" class="chip"></span>
   <span style="flex:1"></span>
   <span id="reloj" class="chip num"></span>
+  <a class="boton" href="estado.html">Estado</a>
 </header>
 <div id="demo"></div>
 <div id="alarma"></div>
 <div id="config">Falta la dirección de la base de datos: abre la página con <code>?db=https://…firebasedatabase.app</code> o con <code>?demo=1</code> para ver la demostración.</div>
 <main id="principal">
+  <section class="panel" style="grid-column: 1 / -1">
+    <h2>Mensaje al piloto <span class="chip" style="text-transform:none;letter-spacing:0">· se ve 10 s en RealDash</span></h2>
+    <div id="mensajes">
+      <button type="button" class="m-box" data-txt="BOX">BOX</button>
+      <button type="button" class="m-azul" data-txt="AZUL">AZUL</button>
+      <button type="button" class="m-amarilla" data-txt="AMARILLA">AMARILLA</button>
+      <button type="button" class="m-vamos" data-txt="VAMOS!">VAMOS!</button>
+      <form id="msgForm"><input id="msgTexto" maxlength="30" placeholder="Texto libre (máx. 30)" autocomplete="off"><button type="submit">Enviar</button></form>
+      <div id="msgEstado" role="status"></div>
+    </div>
+  </section>
   <section class="panel">
     <h2>Vuelta <span id="nVuelta" class="num"></span> · <span id="circuito"></span></h2>
     <div id="crono">
@@ -164,6 +191,7 @@ function aplicarLive(L) {
   if (aviso) { const a = st.avisos[st.avisos.length - 1]; a.min = Math.min(a.min, L.m); a.fin = Date.now(); }
   st.enAviso = aviso;
   pintar();
+  comprobarMensaje();
 }
 
 function pintar() {
@@ -364,6 +392,47 @@ async function demo() {
   };
   setInterval(paso, 1000 / x);
 }
+// ------------------------------------------------------------ mensaje al piloto
+// Se escribe en /mensaje con el PIN (las reglas de Firebase lo comprueban).
+// El ESP32 lo lee en su siguiente envio y lo confirma en /live/msg.
+const msg = { id: 0, txt: '', enviado: 0 };
+function leerPin() { try { return localStorage.getItem('rdmPin') || ''; } catch (e) { return ''; } }
+function guardarPin(v) { try { v ? localStorage.setItem('rdmPin', v) : localStorage.removeItem('rdmPin'); } catch (e) { } }
+function estadoMsg(t, cls) { const e = $('msgEstado'); e.textContent = t; e.className = cls || ''; }
+async function enviarMensaje(txt) {
+  txt = (txt || '').trim().slice(0, 30);
+  if (!txt) return;
+  if (DEMO) { estadoMsg('En la demostración no se envían mensajes.', 'mal'); return; }
+  let pin = leerPin();
+  if (!pin) { pin = (prompt('PIN del box para enviar mensajes al piloto:') || '').trim(); if (!pin) return; }
+  const id = Date.now();
+  estadoMsg('Enviando «' + txt + '»…');
+  try {
+    const r = await fetch(DB + '/mensaje.json', { method: 'PUT', body: JSON.stringify({ txt, id, pin, ts: { '.sv': 'timestamp' } }) });
+    if (r.status === 401) { guardarPin(''); estadoMsg('PIN incorrecto. Vuelve a pulsar para escribirlo.', 'mal'); return; }
+    if (!r.ok) { estadoMsg('No se ha podido enviar (' + r.status + ').', 'mal'); return; }
+    guardarPin(pin);
+    Object.assign(msg, { id, txt, enviado: Date.now() });
+    estadoMsg('«' + txt + '» enviado. Esperando a que lo reciba el coche…');
+    $('msgTexto').value = '';
+  } catch (e) { estadoMsg('Sin conexión: no se ha enviado.', 'mal'); }
+}
+document.querySelectorAll('#mensajes button[data-txt]').forEach(b => b.addEventListener('click', () => enviarMensaje(b.dataset.txt)));
+$('msgForm').addEventListener('submit', e => { e.preventDefault(); enviarMensaje($('msgTexto').value); });
+function comprobarMensaje() {
+  if (!msg.id) return;
+  const L = st.live, m = L && L.msg;
+  if (m && m.id === msg.id) {
+    if (m.est === 'mostrado') estadoMsg('«' + msg.txt + '» recibido en el coche y en pantalla ✓', 'ok');
+    else if (m.est === 'sin_realdash') estadoMsg('«' + msg.txt + '» recibido en el coche, pero RealDash no está conectado.', 'mal');
+    else estadoMsg('«' + msg.txt + '» llegó tarde (más de 30 s) y no se ha mostrado.', 'mal');
+    msg.id = 0;
+  } else if (Date.now() - msg.enviado > 8000) {
+    estadoMsg('«' + msg.txt + '» sin confirmar todavía: ¿el coche tiene conexión? Si llega en menos de 30 s, se mostrará.', 'mal');
+  }
+}
+setInterval(comprobarMensaje, 1000);
+
 if (DEMO) demo();
 else if (!DB) { $('config').style.display = 'block'; $('principal').style.display = 'none'; }
 else escuchar('live', aplicarLive);

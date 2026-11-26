@@ -17,6 +17,9 @@
 #include <Arduino.h>
 #include <FS.h>
 
+const uint32_t MENSAJE_MS = 10000;        // tiempo que se ve el mensaje en RealDash
+const uint32_t MENSAJE_CADUCA_S = 30;     // si llega mas tarde que esto, no se muestra
+
 // Datos que el loop deja preparados para la tarea de envio.
 struct FotoTelemetria {
   uint32_t ms;
@@ -45,6 +48,7 @@ struct FotoTelemetria {
   uint16_t btDesconexiones; // veces que RealDash se ha desconectado (acumulado)
   uint32_t gpsErrores;      // tramas UBX con checksum mal (acumulado)
   bool     bt;              // RealDash conectado
+  uint32_t epochUtc;        // hora UTC actual del GPS (s desde 1970), 0 = aun no hay
 };
 
 // Lee /telemetria.json de la microSD y, si esta bien, arranca la WiFi y la
@@ -63,6 +67,11 @@ int16_t estadoTelemetria();
 
 // Linea para el monitor serie
 void imprimirTelemetria();
+
+// Mensaje del box para el piloto (se escribe desde la web en /mensaje).
+// Devuelve true y copia el texto mientras se deba mostrar (MENSAJE_MS desde
+// que llego). Los que llegan con mas de MENSAJE_CADUCA_S de retraso se ignoran.
+bool mensajeBox(char* out, size_t n);
 
 // Motivo del ultimo arranque en texto corto ("encendido", "brownout", "panico"...)
 const char* motivoArranque();

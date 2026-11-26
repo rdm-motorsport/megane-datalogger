@@ -111,7 +111,7 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
    - Modelo simple del K4M: `min(3,9 bar; 0,25 + 0,0009·rpm)`.
    - El **margen** es la presión medida menos la esperada. Si es negativo, hay menos presión de la que debería a ese régimen.
    - Solo es válido con el motor por encima de 400 rpm.
-5. **Envío a RealDash**: por Bluetooth SPP (`RDM-Motorsport`) con el protocolo RealDash CAN. Cada trama lleva un ID y 8 bytes (4 valores int16). La definición está en `dashboard/megane.xml`.
+5. **Envío a RealDash**: por Bluetooth SPP (`RDM-Motorsport`) con el protocolo RealDash CAN. Cada trama lleva un ID y 8 bytes (4 valores int16). La definición está en `dashboard/megane.xml`. El dashboard está en `dashboard/dash.v1.0.rd` (barra de rpm arriba, temperatura de aceite a la izquierda, presión a la derecha, y vuelta en curso con diferencia con la mejor en el centro). Se hizo con RealDash para Windows y vale también en Android; hay que importar antes el XML.
 6. **Registro** (`src/registro.*`, `src/almacen.*`)
    - Si hay **microSD**, cada arranque crea `log_NNNN.csv`, con una línea por vuelta del loop, y `pul_NNNN.csv`, con la marca de tiempo de cada pulso de rpm, que sirve para depurar.
    - **Sin microSD no se graba nada.** La flash interna se deja entera para el firmware.

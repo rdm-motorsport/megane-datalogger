@@ -27,6 +27,10 @@ struct EstadoCrono {
   uint32_t mejorMs = 0;       // 0 = aun no hay
   bool     deltaValida = false;
   int32_t  deltaMs = 0;       // + = mas lento que la mejor
+  // Al cerrar una vuelta (para congelarla un rato en RealDash)
+  uint32_t msFinVuelta = 0;   // millis() al cerrar la ultima vuelta
+  bool     difFinalValida = false;   // habia una mejor con la que comparar
+  int32_t  difFinalMs = 0;    // ultima vuelta - mejor que habia antes (- = ha mejorado)
 };
 
 extern EstadoCrono crono;

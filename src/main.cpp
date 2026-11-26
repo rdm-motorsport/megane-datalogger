@@ -141,6 +141,7 @@ Registro regDatos;
 Registro regPulsos;
 Registro regGps;
 const unsigned long VOLCADO_MS = 1000;
+const unsigned long CONGELAR_VUELTA_MS = 10000;   // RealDash: tiempo que se queda la vuelta recien terminada
 bool grabacionDetenida = false;   // al recibir un comando por el puerto serie
 
 // Al recibir la hora del GPS, los ficheros pasan de log_NNNN.csv a
@@ -568,15 +569,21 @@ void loop() {
       enviarFrame(3206, datos);
     }
 
-    // 3207 - cronometro a 10 Hz: vuelta en curso y diferencia con la mejor
+    // 3207 - cronometro a 10 Hz: vuelta en curso y diferencia con la mejor.
+    // Al pasar por meta, durante CONGELAR_VUELTA_MS se manda la vuelta recien
+    // terminada y su diferencia final con la mejor que habia antes, para que
+    // de tiempo a leerlas. Luego vuelve a la vuelta en marcha.
     static unsigned long ultimoCrono = 0;
     if (millis() - ultimoCrono >= 100) {
       ultimoCrono = millis();
-      uint32_t curso = cronoVueltaEnCursoMs() / 10;
+      bool congelada = crono.estado == 2 && crono.ultimaMs > 0 &&
+                       millis() - crono.msFinVuelta < CONGELAR_VUELTA_MS;
+      uint32_t curso = (congelada ? crono.ultimaMs : cronoVueltaEnCursoMs()) / 10;
+      bool dv = congelada ? crono.difFinalValida : crono.deltaValida;
+      int32_t d = constrain((congelada ? crono.difFinalMs : crono.deltaMs) / 10, (int32_t)-32000, (int32_t)32000);
       ponerInt16(datos, 0, (int16_t)(uint16_t)min(curso, (uint32_t)65535));   // centesimas (sin signo)
-      int32_t d = constrain(crono.deltaMs / 10, (int32_t)-32000, (int32_t)32000);
-      ponerInt16(datos, 2, (int16_t)(crono.deltaValida ? d : 0));               // centesimas
-      ponerInt16(datos, 4, crono.deltaValida ? 1 : 0);
+      ponerInt16(datos, 2, (int16_t)(dv ? d : 0));                              // centesimas
+      ponerInt16(datos, 4, dv ? 1 : 0);
       ponerInt16(datos, 6, crono.estado);       // 0 sin circuito, 1 esperando meta, 2 cronometrando
       enviarFrame(3207, datos);
     }

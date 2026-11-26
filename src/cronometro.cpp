@@ -212,6 +212,9 @@ void cronoNuevaPosicion() {
               uint32_t ms = difItow(tc, itowInicio);
               if (ms >= vueltaMinMs) {
                 crono.ultimaMs = ms;
+                crono.msFinVuelta = millis();
+                crono.difFinalValida = crono.mejorMs > 0;          // comparada con la mejor de antes
+                crono.difFinalMs = (int32_t)ms - (int32_t)crono.mejorMs;
                 anadirPunto(xm, ym, ms, true);
                 bool valeComoMejor = preciso && inicioPreciso && !desbordada && nActual >= 2;
                 if (valeComoMejor && (crono.mejorMs == 0 || ms < crono.mejorMs)) {

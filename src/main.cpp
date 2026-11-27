@@ -314,8 +314,7 @@ void setup() {
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
   if (fs) {
     iniciarTelemetria(*fs);
-    delay(1500);                               // que la WiFi termine de reservar su memoria
-    Serial.printf("Memoria: %lu libre, bloque mayor %lu (con Bluetooth y WiFi)\n",
+    Serial.printf("Memoria: %lu libre, bloque mayor %lu (tras arrancar la telemetria)\n",
                   (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
   }
   Serial.println("ADS1115 OK");

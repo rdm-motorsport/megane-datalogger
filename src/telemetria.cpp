@@ -19,12 +19,29 @@ static volatile int16_t estado = 0;
 static volatile uint32_t nOk = 0, nFallos = 0, msUltimoOk = 0, durUltimo = 0;
 static volatile int ultimoCodigo = 0;
 static volatile uint32_t nCaidasWifi = 0, pilaLibre = 0;
+static volatile uint8_t motivoWifi = 0;   // ultimo motivo de desconexion de la WiFi (0 = ninguno)
+
+static const char* textoMotivoWifi(uint8_t r) {
+  switch (r) {
+    case 0:   return "";
+    case 201: return "no encuentra la red (nombre mal, apagada o solo en 5 GHz)";
+    case 202: return "clave incorrecta";
+    case 15:
+    case 204: return "clave incorrecta (no completa el saludo)";
+    case 203: return "la red rechaza la asociacion";
+    case 200: return "pierde la senal de la red";
+    case 8:   return "desconectado por el ESP32";
+    default:  return "otro";
+  }
+}
 
 // Mensaje del box (lo escribe la tarea, lo lee el loop)
 static char msgTxt[96] = "";
 static uint32_t msgDesde = 0;      // millis() al recibirlo (0 = ninguno)
 
 static const uint32_t PERIODO_MS = 1000;
+static const uint32_t MEMORIA_MIN_TELEMETRIA = 50000;   // tarea (10 KB) + HTTPS (~40 KB)
+static const uint32_t BLOQUE_MIN_TELEMETRIA = 20000;    // el HTTPS pide un bloque de ~17 KB
 static const uint32_t HISTORICO_SIN_HORA_MS = 120000;   // sin hora del GPS, empezar a los 2 min
 
 // ---------------------------------------------------------------- API
@@ -74,6 +91,7 @@ void imprimirTelemetria() {
   if (!activa) { Serial.println("         Telemetria: apagada (sin /telemetria.json)"); return; }
   const char* txt[] = {"apagada", "sin WiFi", "WiFi OK, falla el envio", "enviando"};
   Serial.printf("         Telemetria: %s", txt[estado]);
+  if (estado == 1 && motivoWifi) Serial.printf(" (motivo %u: %s)", motivoWifi, textoMotivoWifi(motivoWifi));
   if (WiFi.status() == WL_CONNECTED) Serial.printf(" (%d dBm)", WiFi.RSSI());
   Serial.printf(", %lu envios, %lu fallos, ultimo %lu ms (HTTP %d)\n",
                 (unsigned long)nOk, (unsigned long)nFallos, (unsigned long)durUltimo, ultimoCodigo);
@@ -193,13 +211,13 @@ static void tarea(void*) {
              "{\"heap\":%lu,\"hmin\":%lu,\"hblq\":%lu,\"pila\":%lu,"
              "\"lps\":%u,\"lmax\":%u,\"sd\":%u,\"btw\":%u,\"btf\":%lu,\"bt\":%d,\"btd\":%u,"
              "\"gps\":%u,\"gerr\":%lu,\"rssi\":%d,\"wcaida\":%lu,\"http\":%lu,\"cod\":%d,"
-             "\"ok\":%lu,\"fal\":%lu,\"arr\":\"%s\"}",
+             "\"ok\":%lu,\"fal\":%lu,\"arr\":\"%s\",\"wmot\":%u}",
              (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
              (unsigned long)ESP.getMaxAllocHeap(), (unsigned long)pilaLibre,
              f.loopsS, f.trabajoMaxMs, f.sdMaxMs, f.btMaxMs, (unsigned long)f.btFallos,
              f.bt ? 1 : 0, f.btDesconexiones, f.gpsS, (unsigned long)f.gpsErrores, WiFi.RSSI(),
              (unsigned long)nCaidasWifi, (unsigned long)durUltimo, ultimoCodigo,
-             (unsigned long)nOk, (unsigned long)nFallos, motivoArranque());
+             (unsigned long)nOk, (unsigned long)nFallos, motivoArranque(), motivoWifi);
     c.n--;                                   // quitar la } de live para meter dg dentro
     c.add(",\"dg\":%s", dg);
     if (msgId) c.add(",\"msg\":{\"id\":%.0f,\"est\":\"%s\"}", msgId, msgEstado);
@@ -270,12 +288,46 @@ bool iniciarTelemetria(fs::FS& fs) {
     return false;
   }
   WiFi.mode(WIFI_STA);
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
+    motivoWifi = info.wifi_sta_disconnected.reason;
+  }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+  WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) { motivoWifi = 0; }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+
+  // Buscar las redes una vez al arrancar: dice si se ve la del movil y en que canal
+  // (canales 1-13 = 2,4 GHz; el ESP32 no ve las de 5 GHz).
+  int n = WiFi.scanNetworks();
+  bool vista = false;
+  Serial.printf("Telemetria: %d redes WiFi a la vista (clave configurada de %u caracteres)\n",
+                n, (unsigned)strlen(cfgClaveWifi));
+  for (int i = 0; i < n && i < 10; i++) {
+    bool es = WiFi.SSID(i) == cfgSsid;
+    vista |= es;
+    Serial.printf("  %s \"%s\" %d dBm, canal %d%s\n", es ? "->" : "  ", WiFi.SSID(i).c_str(),
+                  WiFi.RSSI(i), WiFi.channel(i), WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? ", abierta" : "");
+  }
+  if (!vista) Serial.printf("Telemetria: AVISO, no se ve la red \"%s\" (mayusculas, apagada o en 5 GHz)\n", cfgSsid);
+  WiFi.scanDelete();
   WiFi.setSleep(true);                 // obligatorio con el Bluetooth encendido
   WiFi.setAutoReconnect(true);
   WiFi.begin(cfgSsid, cfgClaveWifi);
+  // Sin memoria para la tarea (o para el HTTPS, que necesita ~40 KB con un
+  // bloque de ~17 KB), la WiFi se apaga para no dejar sin memoria al Bluetooth.
+  delay(1500);                         // que la WiFi termine de reservar su memoria
+  uint32_t libre = ESP.getFreeHeap(), bloque = ESP.getMaxAllocHeap();
+  bool cabe = libre >= MEMORIA_MIN_TELEMETRIA && bloque >= BLOQUE_MIN_TELEMETRIA &&
+              xTaskCreatePinnedToCore(tarea, "telemetria", 10240, nullptr, 1, nullptr, 0) == pdPASS;
+  if (!cabe) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    Serial.printf("Telemetria: APAGADA por falta de memoria (con WiFi quedaban %lu libres, bloque mayor %lu; "
+                  "hacen falta %lu y %lu). Ahora: %lu libres, bloque mayor %lu\n",
+                  (unsigned long)libre, (unsigned long)bloque, (unsigned long)MEMORIA_MIN_TELEMETRIA,
+                  (unsigned long)BLOQUE_MIN_TELEMETRIA, (unsigned long)ESP.getFreeHeap(),
+                  (unsigned long)ESP.getMaxAllocHeap());
+    return false;
+  }
   activa = true;
   estado = 1;
-  xTaskCreatePinnedToCore(tarea, "telemetria", 10240, nullptr, 1, nullptr, 0);
   Serial.printf("Telemetria: conectando a la WiFi \"%s\"\n", cfgSsid);
   return true;
 }

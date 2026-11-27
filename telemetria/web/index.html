@@ -108,10 +108,10 @@ td.mejor { color: var(--bien); font-weight: 700; }
   <section class="panel" style="grid-column: 1 / -1">
     <h2>Mensaje al piloto <span class="chip" style="text-transform:none;letter-spacing:0">· se ve 10 s en RealDash</span></h2>
     <div id="mensajes">
-      <button type="button" class="m-box" data-txt="BOX">BOX</button>
-      <button type="button" class="m-azul" data-txt="AZUL">AZUL</button>
-      <button type="button" class="m-amarilla" data-txt="AMARILLA">AMARILLA</button>
-      <button type="button" class="m-vamos" data-txt="VAMOS!">VAMOS!</button>
+      <button type="button" class="m-box" data-txt="BOX" data-cod="1">BOX</button>
+      <button type="button" class="m-azul" data-txt="AZUL" data-cod="2">AZUL</button>
+      <button type="button" class="m-amarilla" data-txt="AMARILLA" data-cod="3">AMARILLA</button>
+      <button type="button" class="m-vamos" data-txt="VAMOS!" data-cod="4">VAMOS!</button>
       <form id="msgForm"><input id="msgTexto" maxlength="30" placeholder="Texto libre (máx. 30)" autocomplete="off"><button type="submit">Enviar</button></form>
       <div id="msgEstado" role="status"></div>
     </div>
@@ -414,7 +414,8 @@ const msg = { id: 0, txt: '', enviado: 0 };
 function leerPin() { try { return localStorage.getItem('rdmPin') || ''; } catch (e) { return ''; } }
 function guardarPin(v) { try { v ? localStorage.setItem('rdmPin', v) : localStorage.removeItem('rdmPin'); } catch (e) { } }
 function estadoMsg(t, cls) { const e = $('msgEstado'); e.textContent = t; e.className = cls || ''; }
-async function enviarMensaje(txt) {
+// cod: 1 BOX, 2 AZUL, 3 AMARILLA, 4 VAMOS!, 5 texto libre (canal numerico en RealDash)
+async function enviarMensaje(txt, cod) {
   txt = (txt || '').trim().slice(0, 30);
   if (!txt) return;
   if (DEMO) { estadoMsg('En la demostración no se envían mensajes.', 'mal'); return; }
@@ -423,7 +424,7 @@ async function enviarMensaje(txt) {
   const id = Date.now();
   estadoMsg('Enviando «' + txt + '»…');
   try {
-    const r = await fetch(DB + '/mensaje.json', { method: 'PUT', body: JSON.stringify({ txt, id, pin, ts: { '.sv': 'timestamp' } }) });
+    const r = await fetch(DB + '/mensaje.json', { method: 'PUT', body: JSON.stringify({ txt, cod: cod || 5, id, pin, ts: { '.sv': 'timestamp' } }) });
     if (r.status === 401) { guardarPin(''); estadoMsg('PIN incorrecto. Vuelve a pulsar para escribirlo.', 'mal'); return; }
     if (!r.ok) { estadoMsg('No se ha podido enviar (' + r.status + ').', 'mal'); return; }
     guardarPin(pin);
@@ -432,7 +433,7 @@ async function enviarMensaje(txt) {
     $('msgTexto').value = '';
   } catch (e) { estadoMsg('Sin conexión: no se ha enviado.', 'mal'); }
 }
-document.querySelectorAll('#mensajes button[data-txt]').forEach(b => b.addEventListener('click', () => enviarMensaje(b.dataset.txt)));
+document.querySelectorAll('#mensajes button[data-txt]').forEach(b => b.addEventListener('click', () => enviarMensaje(b.dataset.txt, Number(b.dataset.cod))));
 $('msgForm').addEventListener('submit', e => { e.preventDefault(); enviarMensaje($('msgTexto').value); });
 function comprobarMensaje() {
   if (!msg.id) return;

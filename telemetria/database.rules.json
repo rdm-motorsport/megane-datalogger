@@ -6,7 +6,7 @@
     "sesiones": { ".read": true },
     "mensaje": {
       ".write": "newData.child('pin').val() === root.child('config').child('pin').val()",
-      ".validate": "newData.hasChildren(['txt', 'id', 'ts', 'pin']) && newData.child('txt').isString() && newData.child('txt').val().length >= 1 && newData.child('txt').val().length <= 30 && newData.child('id').isNumber() && newData.child('ts').val() === now"
+      ".validate": "newData.hasChildren(['txt', 'id', 'ts', 'pin']) && newData.child('txt').isString() && newData.child('txt').val().length >= 1 && newData.child('txt').val().length <= 30 && newData.child('id').isNumber() && newData.child('ts').val() === now && (!newData.hasChild('cod') || (newData.child('cod').isNumber() && newData.child('cod').val() >= 0 && newData.child('cod').val() <= 9))"
     }
   }
 }

@@ -58,5 +58,9 @@
     <frame id="3209" timeout="5000">
       <value name="MEGANE: Mensaje box" units="text"></value>
     </frame>
+    <!-- 3210: codigo del mensaje del box: 0 nada, 1 BOX, 2 AZUL, 3 AMARILLA, 4 VAMOS!, 5 texto libre. 10 s y vuelve a 0. -->
+    <frame id="3210" timeout="5000">
+      <value name="MEGANE: Mensaje box codigo" offset="0" length="2" rangeMin="0" rangeMax="5"></value>
+    </frame>
   </frames>
 </RealDashCAN>

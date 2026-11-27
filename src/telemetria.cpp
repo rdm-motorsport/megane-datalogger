@@ -38,6 +38,7 @@ static const char* textoMotivoWifi(uint8_t r) {
 // Mensaje del box (lo escribe la tarea, lo lee el loop)
 static char msgTxt[96] = "";
 static uint32_t msgDesde = 0;      // millis() al recibirlo (0 = ninguno)
+static uint8_t msgCod = 0;         // codigo del mensaje (1-4 predefinidos, 5 texto libre)
 
 static const uint32_t PERIODO_MS = 1000;
 static const uint32_t MEMORIA_MIN_TELEMETRIA = 50000;   // tarea (10 KB) + HTTPS (~40 KB)
@@ -62,11 +63,12 @@ void telemetriaIdSesion(const char* id, bool definitivo) {
 
 int16_t estadoTelemetria() { return activa ? estado : 0; }
 
-bool mensajeBox(char* out, size_t n) {
+bool mensajeBox(char* out, size_t n, uint8_t* cod) {
   bool hay;
   portENTER_CRITICAL(&mux);
   hay = msgDesde && millis() - msgDesde < MENSAJE_MS;
   if (hay) strlcpy(out, msgTxt, n);
+  if (cod) *cod = hay ? msgCod : 0;
   portEXIT_CRITICAL(&mux);
   return hay;
 }
@@ -177,6 +179,7 @@ static void tarea(void*) {
             } else {
               portENTER_CRITICAL(&mux);
               strlcpy(msgTxt, d["txt"] | "", sizeof(msgTxt));
+              msgCod = d["cod"] | 5;             // sin codigo (web antigua): texto libre
               msgDesde = millis();
               if (!msgDesde) msgDesde = 1;
               portEXIT_CRITICAL(&mux);

@@ -626,17 +626,26 @@ void loop() {
       enviarFrame(3208, datos);
     }
 
-    // 3209 - mensaje del box (texto). Al cambiar y, ademas, una vez por segundo.
-    // Sin mensaje se manda un espacio (el recuadro queda vacio).
+    // 3209 - mensaje del box (texto) y 3210 - su codigo numerico
+    // (0 nada, 1 BOX, 2 AZUL, 3 AMARILLA, 4 VAMOS!, 5 texto libre).
+    // Al cambiar y, ademas, una vez por segundo. Sin mensaje: un espacio y 0.
     {
       static char txtAnt[96] = "";
+      static uint8_t codAnt = 255;
       static unsigned long ultimoTxt = 0;
       char txt[96];
-      if (!mensajeBox(txt, sizeof(txt)) || !txt[0]) strcpy(txt, " ");
-      if (strcmp(txt, txtAnt) != 0 || millis() - ultimoTxt > 1000) {
+      uint8_t cod = 0;
+      if (!mensajeBox(txt, sizeof(txt), &cod) || !txt[0]) strcpy(txt, " ");
+      if (strcmp(txt, txtAnt) != 0 || cod != codAnt || millis() - ultimoTxt > 1000) {
         ultimoTxt = millis();
         strlcpy(txtAnt, txt, sizeof(txtAnt));
+        codAnt = cod;
         enviarTexto(3209, txt);
+        ponerInt16(datos, 0, cod);
+        ponerInt16(datos, 2, 0);
+        ponerInt16(datos, 4, 0);
+        ponerInt16(datos, 6, 0);
+        enviarFrame(3210, datos);
       }
     }
 

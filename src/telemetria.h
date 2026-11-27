@@ -71,7 +71,8 @@ void imprimirTelemetria();
 // Mensaje del box para el piloto (se escribe desde la web en /mensaje).
 // Devuelve true y copia el texto mientras se deba mostrar (MENSAJE_MS desde
 // que llego). Los que llegan con mas de MENSAJE_CADUCA_S de retraso se ignoran.
-bool mensajeBox(char* out, size_t n);
+// cod (si no es nullptr): 1 BOX, 2 AZUL, 3 AMARILLA, 4 VAMOS!, 5 texto libre; 0 sin mensaje.
+bool mensajeBox(char* out, size_t n, uint8_t* cod = nullptr);
 
 // Motivo del ultimo arranque en texto corto ("encendido", "brownout", "panico"...)
 const char* motivoArranque();

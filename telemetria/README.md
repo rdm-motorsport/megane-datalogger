@@ -25,6 +25,7 @@ En la página del box, botones **BOX, AZUL, AMARILLA, VAMOS!** y texto libre (m�
 - La página escribe `/mensaje` = `{txt, id, ts, pin}`. Las reglas solo dejan escribir si `pin` coincide con `/config/pin`, que no se puede leer desde fuera y **no está en el repo**. La página pide el PIN la primera vez y lo recuerda en ese navegador; si es incorrecto, lo olvida y lo vuelve a pedir.
 - El ESP32 lee `/mensaje` en cada envío (cada segundo, misma conexión HTTPS) y lo manda a RealDash en la trama de texto 3209 («MEGANE: Mensaje box»). Si llega con más de 30 s de retraso (según la hora del GPS), no se muestra.
 - Confirmación: el ESP32 pone en `/live/msg` `{id, est}` con `est` = `mostrado`, `sin_realdash` o `caducado`, y la página lo enseña.
+- Además del texto, va un **código numérico** en la trama 3210 («MEGANE: Mensaje box codigo»): 0 nada, 1 BOX, 2 AZUL, 3 AMARILLA, 4 VAMOS!, 5 texto libre. Sirve para colores o avisos en RealDash. Vuelve a 0 a los 10 s.
 - En RealDash: volver a importar `megane.xml` y añadir al dashboard un indicador de **texto** con la entrada «MEGANE: Mensaje box». Sin mensaje recibe un espacio (recuadro vacío).
 - Cambiar el PIN: `firebase database:set /config/pin` con un fichero que contenga `"nuevo_pin"` (entre comillas, como texto).
 

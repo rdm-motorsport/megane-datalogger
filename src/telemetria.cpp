@@ -283,10 +283,12 @@ bool iniciarTelemetria(fs::FS& fs) {
   strlcpy(cfgSecreto, doc["secreto"] | "", sizeof(cfgSecreto));
   size_t l = strlen(cfgUrl);
   while (l && cfgUrl[l - 1] == '/') cfgUrl[--l] = 0;
-  if (!cfgSsid[0] || !cfgUrl[0] || !cfgSecreto[0]) {
-    Serial.println("Telemetria: faltan wifi, firebase o secreto en /telemetria.json, apagada");
+  if (!cfgSsid[0]) {
+    Serial.println("Telemetria: falta wifi en /telemetria.json: sin WiFi (ni RealDash)");
     return false;
   }
+  bool conFirebase = cfgUrl[0] && cfgSecreto[0];
+  if (!conFirebase) Serial.println("Telemetria: sin firebase o secreto: solo WiFi para RealDash");
   WiFi.mode(WIFI_STA);
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {
     motivoWifi = info.wifi_sta_disconnected.reason;
@@ -307,23 +309,20 @@ bool iniciarTelemetria(fs::FS& fs) {
   }
   if (!vista) Serial.printf("Telemetria: AVISO, no se ve la red \"%s\" (mayusculas, apagada o en 5 GHz)\n", cfgSsid);
   WiFi.scanDelete();
-  WiFi.setSleep(true);                 // obligatorio con el Bluetooth encendido
+  WiFi.setSleep(false);                // sin Bluetooth: sin ahorro, menos retraso para RealDash
   WiFi.setAutoReconnect(true);
   WiFi.begin(cfgSsid, cfgClaveWifi);
-  // Sin memoria para la tarea (o para el HTTPS, que necesita ~40 KB con un
-  // bloque de ~17 KB), la WiFi se apaga para no dejar sin memoria al Bluetooth.
+  // La WiFi se queda encendida aunque no haya Firebase o memoria: la usa RealDash.
+  if (!conFirebase) return false;
   delay(1500);                         // que la WiFi termine de reservar su memoria
   uint32_t libre = ESP.getFreeHeap(), bloque = ESP.getMaxAllocHeap();
   bool cabe = libre >= MEMORIA_MIN_TELEMETRIA && bloque >= BLOQUE_MIN_TELEMETRIA &&
               xTaskCreatePinnedToCore(tarea, "telemetria", 10240, nullptr, 1, nullptr, 0) == pdPASS;
   if (!cabe) {
-    WiFi.disconnect(true);
-    WiFi.mode(WIFI_OFF);
-    Serial.printf("Telemetria: APAGADA por falta de memoria (con WiFi quedaban %lu libres, bloque mayor %lu; "
-                  "hacen falta %lu y %lu). Ahora: %lu libres, bloque mayor %lu\n",
+    Serial.printf("Telemetria: SIN ENVIO a Firebase por falta de memoria (%lu libres, bloque mayor %lu; "
+                  "hacen falta %lu y %lu). RealDash sigue por WiFi\n",
                   (unsigned long)libre, (unsigned long)bloque, (unsigned long)MEMORIA_MIN_TELEMETRIA,
-                  (unsigned long)BLOQUE_MIN_TELEMETRIA, (unsigned long)ESP.getFreeHeap(),
-                  (unsigned long)ESP.getMaxAllocHeap());
+                  (unsigned long)BLOQUE_MIN_TELEMETRIA);
     return false;
   }
   activa = true;

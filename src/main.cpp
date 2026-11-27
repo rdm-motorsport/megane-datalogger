@@ -1,7 +1,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <Adafruit_ADS1X15.h>
-#include <BluetoothSerial.h>
+#include "enlace.h"           // RealDash por WiFi (rama realdash-wifi)
 #include "esp_rom_sys.h"     // esp_rom_delay_us (seguro dentro de la ISR)
 #include "soc/gpio_reg.h"    // GPIO_IN_REG: lectura directa del pin en la ISR
 #include <SPI.h>
@@ -18,7 +18,8 @@
 //  ESP32 + ADS1115 + PC817 -> RealDash CAN por Bluetooth
 // ==========================================================
 
-BluetoothSerial SerialBT;
+EnlaceRealDash realdash;          // sin Bluetooth: RealDash va por WiFi
+const uint16_t PUERTO_REALDASH = 35000;
 Adafruit_ADS1115 ads;
 
 // ---------- Pines ----------
@@ -232,7 +233,7 @@ uint16_t msBtUltimo = 0, msSdUltimo = 0, msTrabajoUltimo = 0;   // del loop ante
 void enviarTramas() {
   if (nTx) {
     uint32_t t0 = millis();
-    size_t n = SerialBT.write(bufTx, nTx);   // si la cola del BT esta llena, espera hasta 1 s
+    size_t n = realdash.write(bufTx, nTx);   // no bloquea: si no cabe, se pierde este ciclo
     msBtUltimo = millis() - t0;
     if (n != nTx) btFallos++;
     if (msBtUltimo > diagAcum.btMaxMs) diagAcum.btMaxMs = msBtUltimo;
@@ -302,16 +303,12 @@ void setup() {
 
   alRecibirPosicion(cronoNuevaPosicion);
 
-  // Bluetooth ANTES que la WiFi: si la WiFi coge la memoria primero, la pila
-  // del Bluetooth no puede arrancar y el ESP32 se reinicia en bucle
-  // ("assert failed: vQueueDelete" en BTU_StartUp, 27/11/2026).
-  // (No se puede liberar la memoria de BLE: este Arduino arranca el
-  // controlador en modo dual y fallaria.)
-  Serial.printf("Memoria: %lu libre, bloque mayor %lu (antes del Bluetooth)\n",
+  // Sin Bluetooth: RealDash va por WiFi (TCP). La WiFi la arranca la
+  // telemetria con /telemetria.json; sin ese fichero no hay RealDash.
+  Serial.printf("Memoria: %lu libre, bloque mayor %lu (antes de la WiFi)\n",
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
-  if (!SerialBT.begin("RDM-Motorsport")) Serial.println("ERROR: el Bluetooth no arranca");
-  Serial.printf("Memoria: %lu libre, bloque mayor %lu (con Bluetooth)\n",
-                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
+  realdash.begin(PUERTO_REALDASH);
+  if (!fs) Serial.println("ERROR: sin microSD no hay /telemetria.json: sin WiFi no hay RealDash");
   if (fs) {
     iniciarTelemetria(*fs);
     Serial.printf("Memoria: %lu libre, bloque mayor %lu (tras arrancar la telemetria)\n",
@@ -321,7 +318,7 @@ void setup() {
   Serial.print("Entrada de rpm en GPIO"); Serial.print(PIN_RPM);
   Serial.print(" - "); Serial.print(PULSOS_POR_VUELTA);
   Serial.println(" pulsos/vuelta");
-  Serial.println("Bluetooth activo como RDM-Motorsport");
+  Serial.printf("RealDash por WiFi en el puerto %u (la IP sale al conectar a la WiFi)\n", PUERTO_REALDASH);
   Serial.printf("Arranque por: %s\n", motivoArranque());
 }
 
@@ -452,6 +449,7 @@ void detenerGrabacion() {
 // ==========================================================
 void loop() {
   uint32_t tLoop = millis();
+  realdash.atender();
   actualizarRpm();
 
   // ---------- Lectura de los 4 canales ----------
@@ -503,7 +501,7 @@ void loop() {
                   millis(), presionFilt, tempFilt, rpmFilt, rpm,
                   (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
                   pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
-                  psi, rNTC, temp, SerialBT.hasClient() ? 1 : 0,
+                  psi, rNTC, temp, realdash.hasClient() ? 1 : 0,
                   (unsigned long)ESP.getFreeHeap(),
                   msTrabajoUltimo, msSdUltimo, msBtUltimo);   // tiempos del loop anterior
   msSdUltimo = 0;
@@ -525,7 +523,7 @@ void loop() {
     f.loopsS = diagUltimo.loops; f.trabajoMaxMs = diagUltimo.trabajoMaxMs;
     f.sdMaxMs = diagUltimo.sdMaxMs; f.btMaxMs = diagUltimo.btMaxMs; f.gpsS = diagUltimo.gps;
     f.btFallos = btFallos; f.btDesconexiones = btDesconexiones;
-    f.gpsErrores = gnss.nErrores; f.bt = SerialBT.hasClient();
+    f.gpsErrores = gnss.nErrores; f.bt = realdash.hasClient();
     f.epochUtc = gnss.epochUtc ? gnss.epochUtc + (millis() - gnss.msEpoch) / 1000 : 0;
     actualizarTelemetria(f);
   }
@@ -542,7 +540,7 @@ void loop() {
 
   // ---------- Envio a RealDash ----------
   static bool btAntes = false;
-  bool btAhora = SerialBT.hasClient();
+  bool btAhora = realdash.hasClient();
   if (btAntes && !btAhora) btDesconexiones++;
   btAntes = btAhora;
   if (btAhora) {
@@ -653,7 +651,7 @@ void loop() {
   if (millis() - ultimoPrint > 1000) {
     ultimoPrint = millis();
 
-    Serial.print(SerialBT.hasClient() ? "[BT OK]  " : "[sin cliente]  ");
+    Serial.print(realdash.hasClient() ? "[RealDash OK]  " : "[sin RealDash]  ");
     Serial.print("A0 ref5 "); Serial.print(vA0, 4);
     Serial.print(" | A1 ref3v3 "); Serial.print(vA1, 4);
     Serial.print(" | A2 ntc "); Serial.print(vA2, 4);
@@ -706,6 +704,7 @@ void loop() {
                   "BT rechazos %lu, BT desconexiones %u, GPS %u/s\n",
                   diagUltimo.loops, diagUltimo.trabajoMaxMs, diagUltimo.sdMaxMs,
                   diagUltimo.btMaxMs, (unsigned long)btFallos, btDesconexiones, diagUltimo.gps);
+    realdash.imprimir();
     imprimirTelemetria();
     if (crono.estado == 0) {
       Serial.println("         Cronometro: sin circuito (falta /circuitos en la SD o no hay meta cerca)");

@@ -243,6 +243,9 @@ void enviarTramas() {
 
 // ==========================================================
 void setup() {
+  // ~900 caracteres por segundo al monitor: con el buffer de serie normal el
+  // loop se quedaba ~80 ms esperando a que salieran (a 115200 baudios).
+  Serial.setTxBufferSize(1024);
   Serial.begin(115200);
   delay(500);
 

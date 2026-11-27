@@ -194,26 +194,36 @@ function aplicarLive(L) {
   comprobarMensaje();
 }
 
+// Datos en directo: llegaron hace menos de 5 s y el servidor los fecho hace
+// menos de 15 s (al abrir la pagina, /live puede traer datos viejos).
+function fresco() {
+  const L = st.live; if (!L) return false;
+  if (DEMO) return performance.now() - st.recibido < 5000;
+  return performance.now() - st.recibido < 5000 && (!L.ts || Date.now() - L.ts < 15000);
+}
 function pintar() {
   const L = st.live; if (!L) return;
+  const vivo = fresco();
+  st.pintadoVivo = vivo;
   $('nVuelta').textContent = L.ce === 2 ? L.n : '';
   $('circuito').textContent = (st.info && st.info.circuito) || (L.ce === 0 ? 'sin circuito' : '');
   $('sesion').textContent = st.ses ? 'Sesión ' + st.ses : '';
-  $('dif').textContent = L.dv ? fmtDif(L.d) : '–';
-  $('dif').className = 'num ' + (L.dv ? (L.d > 0 ? 'mas' : 'menos') : '');
+  $('dif').textContent = vivo && L.dv ? fmtDif(L.d) : '–';
+  $('dif').className = 'num ' + (vivo && L.dv ? (L.d > 0 ? 'mas' : 'menos') : '');
   $('ult').textContent = L.ult ? fmt(L.ult) : '–';
   $('mej').textContent = L.mej ? fmt(L.mej) : '–';
-  $('vel').innerHTML = L.fix >= 3 ? Math.round(L.v) + ' <small>km/h</small>' : '–';
-  $('pres').innerHTML = L.p.toFixed(2) + ' <small>bar</small>';
-  $('marg').textContent = L.mv ? 'margen ' + (L.m >= 0 ? '+' : '−') + Math.abs(L.m).toFixed(2) + ' bar' : 'motor parado';
-  $('cajaP').classList.toggle('mal', st.enAviso);
-  $('temp').innerHTML = L.t.toFixed(0) + ' <small>°C</small>';
-  $('rpm').textContent = Math.round(L.rpm);
+  // Sin datos en directo: guiones (no ceros: 0 bar pareceria una alarma)
+  $('vel').innerHTML = vivo && L.fix >= 3 ? Math.round(L.v) + ' <small>km/h</small>' : '–';
+  $('pres').innerHTML = vivo ? L.p.toFixed(2) + ' <small>bar</small>' : '–';
+  $('marg').textContent = !vivo ? 'sin datos' : L.mv ? 'margen ' + (L.m >= 0 ? '+' : '−') + Math.abs(L.m).toFixed(2) + ' bar' : 'motor parado';
+  $('cajaP').classList.toggle('mal', vivo && st.enAviso);
+  $('temp').innerHTML = vivo ? L.t.toFixed(0) + ' <small>°C</small>' : '–';
+  $('rpm').textContent = vivo ? Math.round(L.rpm) : '–';
   $('nAvisos').textContent = st.avisos.length;
   const ua = st.avisos[st.avisos.length - 1];
   $('ultAviso').textContent = ua ? 'último: vuelta ' + ua.vuelta + ', ' + hace(ua.fin) + ', mín. ' + ua.min.toFixed(2) + ' bar' : '';
   const al = $('alarma');
-  if (st.enAviso) { al.className = 'activa'; al.textContent = '¡PRESIÓN DE ACEITE BAJA!  ' + L.p.toFixed(2) + ' bar (margen ' + L.m.toFixed(2) + ')'; }
+  if (vivo && st.enAviso) { al.className = 'activa'; al.textContent = '¡PRESIÓN DE ACEITE BAJA!  ' + L.p.toFixed(2) + ' bar (margen ' + L.m.toFixed(2) + ')'; }
   else if (ua && Date.now() - ua.fin < 120000) { al.className = 'pasada'; al.textContent = 'Presión baja en la vuelta ' + ua.vuelta + ' (' + hace(ua.fin) + ', mín. margen ' + ua.min.toFixed(2) + ' bar)'; }
   else al.className = '';
   const sd = ['sin SD', 'grabando', 'ERROR SD'][L.sd] || '?';
@@ -245,11 +255,16 @@ function tic() {
   const edad = L ? (performance.now() - st.recibido) / 1000 : Infinity;
   const con = $('conexion');
   if (!L) { con.textContent = DEMO ? 'demo' : 'esperando datos…'; con.className = 'estado'; }
-  else if (edad < 4) { con.textContent = DEMO ? 'demo en directo' : 'en directo'; con.className = 'estado ok'; }
-  else { con.textContent = 'sin datos hace ' + Math.round(edad) + ' s'; con.className = 'estado mal'; }
-  if (L && L.ce === 2 && edad < 4) $('vc').textContent = fmt(Math.floor((L.vc + edad * 1000) / 100) * 100).slice(0, -1);
-  else if (L && L.ce === 2) $('vc').textContent = fmt(L.vc).slice(0, -1);
+  else if (fresco()) { con.textContent = DEMO ? 'demo en directo' : 'en directo'; con.className = 'estado ok'; }
+  else {
+    const s = L.ts && !DEMO ? Math.max(edad, (Date.now() - L.ts) / 1000) : edad;
+    con.textContent = 'sin datos ' + (s < 120 ? 'hace ' + Math.round(s) + ' s' : 'desde las ' + new Date(L.ts || Date.now() - s * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }));
+    con.className = 'estado mal';
+  }
+  const vivo = fresco();
+  if (L && L.ce === 2 && vivo) $('vc').textContent = fmt(Math.floor((L.vc + edad * 1000) / 100) * 100).slice(0, -1);
   else $('vc').textContent = '–:––.–';
+  if (L && vivo !== st.pintadoVivo) pintar();      // al perder o recuperar los datos
   $('reloj').textContent = new Date().toLocaleTimeString('es-ES');
   if (st.avisos.length) $('ultAviso') && pintarAvisoTexto();
 }

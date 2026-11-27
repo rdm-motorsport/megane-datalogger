@@ -95,7 +95,7 @@ static bool elegirCircuito(double lat, double lon) {
 // ---------------------------------------------------------------- trazadas
 // Puntos de la vuelta cada >= 4 m: x, y en decimetros y tiempo desde la meta.
 struct Punto { int16_t x, y; uint32_t t; };
-static const int MAX_PUNTOS = 1000;            // ~4 km de vuelta
+static const int MAX_PUNTOS = 600;             // ~2,4 km de vuelta (Kotarr: 1,8 km); mas larga = sin diferencia en directo
 static const float PASO_M = 4.0f;
 static Punto actual[MAX_PUNTOS], mejor[MAX_PUNTOS];
 static int nActual = 0, nMejor = 0;

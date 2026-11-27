@@ -2,6 +2,7 @@
 #include <Wire.h>
 #include <Adafruit_ADS1X15.h>
 #include <BluetoothSerial.h>
+#include "esp_bt.h"
 #include "esp_rom_sys.h"     // esp_rom_delay_us (seguro dentro de la ISR)
 #include "soc/gpio_reg.h"    // GPIO_IN_REG: lectura directa del pin en la ISR
 #include <SPI.h>
@@ -136,6 +137,9 @@ uint32_t periodoMediana = 0;  // us, diagnostico
 // gps_NNNN.csv: una linea por posicion del GPS, con los G y giros de su IMU.
 // Todos llevan la columna ms (millis desde el arranque) para cruzarlos.
 const bool LOG_PULSOS = true;
+// Arrancar el controlador Bluetooth solo en modo clasico (SPP) y devolver la
+// memoria reservada para BLE. Arduino lo arranca en modo dual (BTDM).
+const bool BT_SOLO_CLASICO = true;
 SPIClass spiSD(HSPI);
 Registro regDatos;
 Registro regPulsos;
@@ -309,6 +313,15 @@ void setup() {
   // controlador en modo dual y fallaria.)
   Serial.printf("Memoria: %lu libre, bloque mayor %lu (antes del Bluetooth)\n",
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
+  if (BT_SOLO_CLASICO && esp_bt_controller_get_status() == ESP_BT_CONTROLLER_STATUS_IDLE) {
+    esp_err_t e1 = esp_bt_controller_mem_release(ESP_BT_MODE_BLE);
+    esp_bt_controller_config_t cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+    cfg.mode = ESP_BT_MODE_CLASSIC_BT;
+    esp_err_t e2 = esp_bt_controller_init(&cfg);
+    esp_err_t e3 = e2 ? e2 : esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT);
+    Serial.printf("Bluetooth solo clasico: liberar BLE %s, iniciar %s, activar %s\n",
+                  esp_err_to_name(e1), esp_err_to_name(e2), esp_err_to_name(e3));
+  }
   if (!SerialBT.begin("RDM-Motorsport")) Serial.println("ERROR: el Bluetooth no arranca");
   Serial.printf("Memoria: %lu libre, bloque mayor %lu (con Bluetooth)\n",
                 (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());

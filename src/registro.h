@@ -30,7 +30,7 @@ public:
   const char* ruta() const { return ruta_; }
 
 private:
-  static const size_t TAM_BUF = 8192;
+  static const size_t TAM_BUF = 4096;   // 8 KB x 3 no dejaba memoria para la telemetria
   fs::File f;
   char buf[TAM_BUF];
   size_t n = 0;

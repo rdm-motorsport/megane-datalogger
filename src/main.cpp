@@ -296,13 +296,28 @@ void setup() {
     Serial.printf("Cronometro: %d circuitos en /circuitos de la microSD\n", nc);
     snprintf(ruta, sizeof(ruta), "log_%04d", sesion);
     telemetriaIdSesion(ruta, false);           // hasta que el GPS de la hora
-    iniciarTelemetria(*fs);
   } else {
     Serial.println("Sin microSD: se sigue sin registro");
   }
 
   alRecibirPosicion(cronoNuevaPosicion);
-  SerialBT.begin("RDM-Motorsport");
+
+  // Bluetooth ANTES que la WiFi: si la WiFi coge la memoria primero, la pila
+  // del Bluetooth no puede arrancar y el ESP32 se reinicia en bucle
+  // ("assert failed: vQueueDelete" en BTU_StartUp, 27/11/2026).
+  // (No se puede liberar la memoria de BLE: este Arduino arranca el
+  // controlador en modo dual y fallaria.)
+  Serial.printf("Memoria: %lu libre, bloque mayor %lu (antes del Bluetooth)\n",
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
+  if (!SerialBT.begin("RDM-Motorsport")) Serial.println("ERROR: el Bluetooth no arranca");
+  Serial.printf("Memoria: %lu libre, bloque mayor %lu (con Bluetooth)\n",
+                (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
+  if (fs) {
+    iniciarTelemetria(*fs);
+    delay(1500);                               // que la WiFi termine de reservar su memoria
+    Serial.printf("Memoria: %lu libre, bloque mayor %lu (con Bluetooth y WiFi)\n",
+                  (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
+  }
   Serial.println("ADS1115 OK");
   Serial.print("Entrada de rpm en GPIO"); Serial.print(PIN_RPM);
   Serial.print(" - "); Serial.print(PULSOS_POR_VUELTA);

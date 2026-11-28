@@ -9,7 +9,7 @@
 //  - Meta = linea de dos puntos, alargada margen_m por cada lado. Se cruza
 //    el segmento entre dos posiciones seguidas con la linea y la hora exacta
 //    se interpola con el iTOW del GPS.
-//  - El sentido se fija con la primera pasada (a mas de 15 km/h): vale para
+//  - El sentido se fija con la primera pasada (a mas de 50 km/h): vale para
 //    el circuito normal y el inverso. vuelta_min_s evita pasadas dobles.
 //  - Diferencia con la mejor: se busca el punto de la mejor vuelta mas
 //    cercano a la posicion actual y se comparan los tiempos en ese punto.

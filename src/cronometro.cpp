@@ -95,6 +95,10 @@ static bool elegirCircuito(double lat, double lon) {
 // ---------------------------------------------------------------- trazadas
 // Puntos de la vuelta cada >= 4 m: x, y en decimetros y tiempo desde la meta.
 struct Punto { int16_t x, y; uint32_t t; };
+// La primera pasada por meta (la que fija el sentido y empieza la vuelta 1)
+// solo cuenta por encima de esta velocidad: al salir del pit despacio no se
+// confunde (decision de Ray, 28/11/2026; antes 15 km/h).
+static const float VEL_PRIMERA_PASADA = 50.0f;   // km/h
 static const int MAX_PUNTOS = 1000;            // ~4 km de vuelta
 static const float PASO_M = 4.0f;
 static Punto actual[MAX_PUNTOS], mejor[MAX_PUNTOS];
@@ -198,7 +202,7 @@ void cronoNuevaPosicion() {
         float u = (wx * dy - wy * dx) / den;   // a lo largo de la meta
         if (s >= 0 && s <= 1 && u >= 0 && u <= 1) {
           int signo = den > 0 ? 1 : -1;
-          if (sentido == 0 && gnss.velKmh > 15) sentido = signo;
+          if (sentido == 0 && gnss.velKmh > VEL_PRIMERA_PASADA) sentido = signo;
           if (signo == sentido) {
             uint32_t tc = (itowAnt + (uint32_t)lroundf(s * dt)) % SEMANA_MS;
             float xm = xAnt + s * dx, ym = yAnt + s * dy;   // punto de cruce

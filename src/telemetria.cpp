@@ -35,6 +35,28 @@ static const char* textoMotivoWifi(uint8_t r) {
   }
 }
 
+// Pilotos: la lista sale de /pilotos.json de la microSD; el que esta en pista
+// lo elige el box en la web (/piloto en Firebase) y lo lee la tarea.
+static const int MAX_PILOTOS = 8;
+static char pilotos[MAX_PILOTOS][20];
+static int nPilotos = 0;
+static char pilotoListaJson[200] = "[]";
+static char pilotoAct[20] = "";
+
+// Deja solo letras, numeros, espacios, guiones y puntos (va dentro de JSON y CSV).
+static void limpiarNombre(const char* in, char* out, size_t n) {
+  size_t j = 0;
+  for (const unsigned char* p = (const unsigned char*)in; *p && j + 1 < n; p++)
+    if (isalnum(*p) || *p == ' ' || *p == '-' || *p == '.' || *p >= 0x80) out[j++] = *p;
+  out[j] = 0;
+}
+
+void pilotoActual(char* out, size_t n) {
+  portENTER_CRITICAL(&mux);
+  strlcpy(out, pilotoAct, n);
+  portEXIT_CRITICAL(&mux);
+}
+
 // Mensaje del box (lo escribe la tarea, lo lee el loop)
 static char msgTxt[96] = "";
 static uint32_t msgDesde = 0;      // millis() al recibirlo (0 = ninguno)
@@ -92,6 +114,7 @@ const char* motivoArranque() {
 void imprimirTelemetria() {
   if (!activa) { Serial.println("         Telemetria: apagada (sin /telemetria.json)"); return; }
   const char* txt[] = {"apagada", "sin WiFi", "WiFi OK, falla el envio", "enviando"};
+  Serial.printf("         Piloto: %s\n", pilotoAct[0] ? pilotoAct : "(sin elegir)");
   Serial.printf("         Telemetria: %s", txt[estado]);
   if (estado == 1 && motivoWifi) Serial.printf(" (motivo %u: %s)", motivoWifi, textoMotivoWifi(motivoWifi));
   if (WiFi.status() == WL_CONNECTED) Serial.printf(" (%d dBm)", WiFi.RSSI());
@@ -127,7 +150,11 @@ static void tarea(void*) {
   http.setTimeout(4000);
   http.setConnectTimeout(4000);
 
-  static char url[256], urlMsg[256];
+  static char url[256], urlMsg[256], urlPil[256];
+  snprintf(urlPil, sizeof(urlPil), "%s/piloto.json?auth=%s", cfgUrl, cfgSecreto);
+  char pilotoEnviado[20] = "\x01";       // ultimo piloto apuntado en el historico de la sesion
+  char pilotoEnviadoPara[24] = "";
+  uint8_t cicloPil = 0;
   snprintf(url, sizeof(url), "%s/.json?auth=%s", cfgUrl, cfgSecreto);
   snprintf(urlMsg, sizeof(urlMsg), "%s/mensaje.json?auth=%s", cfgUrl, cfgSecreto);
   double msgVisto = -1;              // id del ultimo mensaje leido (-1 = aun no se ha leido)
@@ -196,6 +223,29 @@ static void tarea(void*) {
       http.end();
     }
 
+    // ---- Piloto en pista: {nombre, id, ts} en /piloto (cada 3 s)
+    if (++cicloPil >= 3 && http.begin(cliente, urlPil)) {
+      cicloPil = 0;
+      int cod = http.GET();
+      if (cod == 200) {
+        JsonDocument d;
+        if (!deserializeJson(d, http.getString())) {
+          char nom[20];
+          limpiarNombre(d["nombre"] | "", nom, sizeof(nom));
+          portENTER_CRITICAL(&mux);
+          bool cambia = strcmp(nom, pilotoAct) != 0;
+          strlcpy(pilotoAct, nom, sizeof(pilotoAct));
+          portEXIT_CRITICAL(&mux);
+          if (cambia) Serial.printf("Piloto en pista: %s\n", nom[0] ? nom : "(ninguno)");
+        }
+      } else if (cod > 0) {
+        http.getString();
+      }
+      http.end();
+    }
+    char pil[20];
+    pilotoActual(pil, sizeof(pil));
+
     // Un solo PATCH con varias rutas (multi-path update de Firebase)
     c.n = 0;
     c.add("{\"live\":{\"ses\":\"%s\",\"up\":%lu,\"ts\":{\".sv\":\"timestamp\"},"
@@ -214,18 +264,20 @@ static void tarea(void*) {
              "{\"heap\":%lu,\"hmin\":%lu,\"hblq\":%lu,\"pila\":%lu,"
              "\"lps\":%u,\"lmax\":%u,\"sd\":%u,\"btw\":%u,\"btf\":%lu,\"bt\":%d,\"btd\":%u,"
              "\"gps\":%u,\"gerr\":%lu,\"rssi\":%d,\"wcaida\":%lu,\"http\":%lu,\"cod\":%d,"
-             "\"ok\":%lu,\"fal\":%lu,\"arr\":\"%s\",\"wmot\":%u}",
+             "\"ok\":%lu,\"fal\":%lu,\"arr\":\"%s\",\"wmot\":%u,\"sdperd\":%lu}",
              (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
              (unsigned long)ESP.getMaxAllocHeap(), (unsigned long)pilaLibre,
              f.loopsS, f.trabajoMaxMs, f.sdMaxMs, f.btMaxMs, (unsigned long)f.btFallos,
              f.bt ? 1 : 0, f.btDesconexiones, f.gpsS, (unsigned long)f.gpsErrores, WiFi.RSSI(),
              (unsigned long)nCaidasWifi, (unsigned long)durUltimo, ultimoCodigo,
-             (unsigned long)nOk, (unsigned long)nFallos, motivoArranque(), motivoWifi);
+             (unsigned long)nOk, (unsigned long)nFallos, motivoArranque(), motivoWifi,
+             (unsigned long)f.sdPerdidas);
     c.n--;                                   // quitar la } de live para meter dg dentro
     c.add(",\"dg\":%s", dg);
     if (msgId) c.add(",\"msg\":{\"id\":%.0f,\"est\":\"%s\"}", msgId, msgEstado);
+    c.add(",\"pil\":\"%s\",\"pils\":%s", pil, pilotoListaJson);
     c.add("}");
-    bool conInfo = false, conVuelta = false;
+    bool conInfo = false, conVuelta = false, conPiloto = false;
     if (historico) {
       // punto del historico: [lat, lon, km/h, rpm, bar, C, margen, vuelta en curso ms, n vuelta]
       c.add(",\"sesiones/%s/p/%lu\":[%.6f,%.6f,%.1f,%.0f,%.2f,%.1f,%.2f,%lu,%u]",
@@ -242,6 +294,11 @@ static void tarea(void*) {
       if (f.vuelta > 1 && f.ultimaMs > 0 && vueltaEnviada != f.vuelta) {
         c.add(",\"sesiones/%s/vueltas/%u\":%lu", id, f.vuelta - 1, (unsigned long)f.ultimaMs);
         conVuelta = true;
+      }
+      // Cambios de piloto: /sesiones/<id>/pilotos/<seg> = nombre
+      if (strcmp(pilotoEnviado, pil) != 0 || strcmp(pilotoEnviadoPara, id) != 0) {
+        c.add(",\"sesiones/%s/pilotos/%lu\":\"%s\"", id, (unsigned long)(f.ms / 1000), pil);
+        conPiloto = true;
       }
     }
     c.add("}");
@@ -264,6 +321,7 @@ static void tarea(void*) {
       fallosSeguidos = 0;
       if (conInfo) strlcpy(infoEnviadaPara, id, sizeof(infoEnviadaPara));
       if (conVuelta) vueltaEnviada = f.vuelta;
+      if (conPiloto) { strlcpy(pilotoEnviado, pil, sizeof(pilotoEnviado)); strlcpy(pilotoEnviadoPara, id, sizeof(pilotoEnviadoPara)); }
     } else {
       nFallos++;
       estado = 2;
@@ -291,6 +349,25 @@ bool iniciarTelemetria(fs::FS& fs) {
     return false;
   }
   bool conFirebase = cfgUrl[0] && cfgSecreto[0];
+
+  // Lista de pilotos: /pilotos.json {"pilotos": ["Samu", "Chamorro", "Ray"]}
+  File fp = fs.open("/pilotos.json");
+  if (fp) {
+    JsonDocument dp;
+    if (!deserializeJson(dp, fp)) {
+      size_t k = snprintf(pilotoListaJson, sizeof(pilotoListaJson), "[");
+      for (JsonVariant v : dp["pilotos"].as<JsonArray>()) {
+        if (nPilotos >= MAX_PILOTOS) break;
+        limpiarNombre(v | "", pilotos[nPilotos], sizeof(pilotos[0]));
+        if (!pilotos[nPilotos][0]) continue;
+        k += snprintf(pilotoListaJson + k, sizeof(pilotoListaJson) - k, "%s\"%s\"", nPilotos ? "," : "", pilotos[nPilotos]);
+        nPilotos++;
+      }
+      snprintf(pilotoListaJson + k, sizeof(pilotoListaJson) - k, "]");
+    }
+    fp.close();
+  }
+  Serial.printf("Pilotos (de /pilotos.json): %s\n", pilotoListaJson);
   if (!conFirebase) Serial.println("Telemetria: sin firebase o secreto: solo WiFi para RealDash");
   WiFi.mode(WIFI_STA);
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) {

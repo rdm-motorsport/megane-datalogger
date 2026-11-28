@@ -58,6 +58,17 @@ main { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); gap:
 .dato .va { font-size: 24px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dato .va small { font-size: 14px; font-weight: 400; color: var(--tinta2); }
 .dato.mal { background: var(--malFondo); } .dato.mal .va { color: var(--mal); }
+.dato.aviso { background: var(--avisoFondo); } .dato.aviso .va { color: var(--aviso); }
+.dato[data-var] { cursor: pointer; } .dato[data-var]:hover { outline: 1px solid var(--borde); }
+#modal { position: fixed; inset: 0; background: rgba(0,0,0,0.45); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 20; }
+#modal.abierto { display: flex; }
+#modal .caja { background: var(--panel); border-radius: 12px; padding: 14px; width: min(900px, 100%); max-height: 100%; overflow: auto; }
+#modal .fila { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+#modal h3 { margin: 0; font-size: 16px; flex: 1; min-width: 0; }
+#modal .vars button { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--borde); background: var(--plano); color: var(--tinta); cursor: pointer; }
+#modal .vars button.sel { background: var(--tinta); color: var(--panel); }
+#pilotoFila { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; font-size: 14px; }
+#pilotoFila select { font: inherit; font-size: 15px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--borde); background: var(--plano); color: var(--tinta); }
 #motor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 #motor .dato .va { font-size: 34px; }
 #mapaCaja { position: relative; height: 380px; }
@@ -99,6 +110,7 @@ td.mejor { color: var(--bien); font-weight: 700; }
   <span id="sesion" class="chip"></span>
   <span style="flex:1"></span>
   <span id="reloj" class="chip num"></span>
+  <a class="boton" href="datos.html">Datos</a>
   <a class="boton" href="estado.html">Estado</a>
 </header>
 <div id="demo"></div>
@@ -114,6 +126,7 @@ td.mejor { color: var(--bien); font-weight: 700; }
       <button type="button" class="m-vamos" data-txt="VAMOS!" data-cod="4">VAMOS!</button>
       <form id="msgForm"><input id="msgTexto" maxlength="30" placeholder="Texto libre (máx. 30)" autocomplete="off"><button type="submit">Enviar</button></form>
       <div id="msgEstado" role="status"></div>
+      <div id="pilotoFila"><label for="selPiloto">Piloto en pista:</label><select id="selPiloto"><option value="">—</option></select><span id="pilotoEstado" class="chip"></span></div>
     </div>
   </section>
   <section class="panel">
@@ -125,15 +138,15 @@ td.mejor { color: var(--bien); font-weight: 700; }
     <div class="fila3">
       <div class="dato"><div class="et">Última</div><div class="va num" id="ult">–</div></div>
       <div class="dato"><div class="et">Mejor</div><div class="va num" id="mej">–</div></div>
-      <div class="dato"><div class="et">Velocidad</div><div class="va num" id="vel">–</div></div>
+      <div class="dato" data-var="v"><div class="et">Velocidad</div><div class="va num" id="vel">–</div></div>
     </div>
   </section>
   <section class="panel">
     <h2>Motor</h2>
     <div id="motor">
-      <div class="dato" id="cajaP"><div class="et">Presión aceite</div><div class="va num" id="pres">–</div><div class="et num" id="marg"></div></div>
-      <div class="dato"><div class="et">Temp. aceite</div><div class="va num" id="temp">–</div></div>
-      <div class="dato"><div class="et">Revoluciones</div><div class="va num" id="rpm">–</div></div>
+      <div class="dato" id="cajaP" data-var="p"><div class="et">Presión aceite</div><div class="va num" id="pres">–</div><div class="et num" id="marg"></div></div>
+      <div class="dato" id="cajaT" data-var="t"><div class="et">Temp. aceite</div><div class="va num" id="temp">–</div></div>
+      <div class="dato" data-var="rpm"><div class="et">Revoluciones</div><div class="va num" id="rpm">–</div></div>
       <div class="dato"><div class="et">Avisos de presión</div><div class="va num" id="nAvisos">0</div><div class="et" id="ultAviso"></div></div>
     </div>
   </section>
@@ -150,6 +163,13 @@ td.mejor { color: var(--bien); font-weight: 700; }
     <div id="diag"></div>
   </section>
 </main>
+<div id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTit"><div class="caja">
+  <div class="fila"><h3 id="modalTit">Histórico</h3><button type="button" class="boton" id="modalCerrar">Cerrar</button></div>
+  <div class="fila vars" id="modalVars"></div>
+  <div id="modalGraf"></div>
+  <div class="chip" style="margin-top:6px">Un punto por segundo de esta sesión. Las líneas discontinuas verticales marcan el inicio de cada vuelta.</div>
+</div></div>
+<script src="graficas.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id);
@@ -165,6 +185,8 @@ const st = {
   live: null, recibido: 0,          // ultimo mensaje y performance.now() al recibirlo
   ses: '', info: null, vueltas: {}, // vueltas: n -> ms
   puntos: [],                       // [lat, lon, nVuelta]
+  hist: {},                         // seg -> punto completo del historico (para las graficas)
+  confirmAviso: 0,
   avisos: [], enAviso: false,
 };
 const RAD = Math.PI / 180, RT = 6371000;
@@ -181,12 +203,18 @@ function aplicarLive(L) {
   if (!L) return;
   st.live = L; st.recibido = performance.now();
   if (L.ses && L.ses !== st.ses) cambiarSesion(L.ses);
+  if (L.up) st.hist[Math.floor(L.up / 1000)] = [L.lat, L.lon, L.v, L.rpm, L.p, L.t, L.mv ? L.m : 0, L.vc, L.n];
+  if ($('modal').classList.contains('abierto')) dibujarModal();
+  pintarPiloto();
   if (L.lat && L.fix >= 3) {
     const u = st.puntos[st.puntos.length - 1];
     if (!u || u[0] !== L.lat || u[1] !== L.lon) st.puntos.push([L.lat, L.lon, L.n || 0]);
   }
   // avisos de presion (margen negativo con el motor en marcha)
-  const aviso = L.mv && L.m < 0;
+  // (hace falta que dure 2 mensajes seguidos: los picos de un segundo al subir
+  // de vueltas, con la presion filtrada aun por detras, no son un aviso)
+  st.confirmAviso = L.mv && L.m < 0 ? st.confirmAviso + 1 : 0;
+  const aviso = st.confirmAviso >= 2;
   if (aviso && !st.enAviso) st.avisos.push({ cuando: Date.now(), vuelta: L.n, min: L.m });
   if (aviso) { const a = st.avisos[st.avisos.length - 1]; a.min = Math.min(a.min, L.m); a.fin = Date.now(); }
   st.enAviso = aviso;
@@ -218,12 +246,15 @@ function pintar() {
   $('marg').textContent = !vivo ? 'sin datos' : L.mv ? 'margen ' + (L.m >= 0 ? '+' : '−') + Math.abs(L.m).toFixed(2) + ' bar' : 'motor parado';
   $('cajaP').classList.toggle('mal', vivo && st.enAviso);
   $('temp').innerHTML = vivo ? L.t.toFixed(0) + ' <small>°C</small>' : '–';
+  $('cajaT').classList.toggle('aviso', vivo && L.t >= T_AVISO && L.t < T_CRITICO);
+  $('cajaT').classList.toggle('mal', vivo && L.t >= T_CRITICO);
   $('rpm').textContent = vivo ? Math.round(L.rpm) : '–';
   $('nAvisos').textContent = st.avisos.length;
   const ua = st.avisos[st.avisos.length - 1];
   $('ultAviso').textContent = ua ? 'último: vuelta ' + ua.vuelta + ', ' + hace(ua.fin) + ', mín. ' + ua.min.toFixed(2) + ' bar' : '';
   const al = $('alarma');
   if (vivo && st.enAviso) { al.className = 'activa'; al.textContent = '¡PRESIÓN DE ACEITE BAJA!  ' + L.p.toFixed(2) + ' bar (margen ' + L.m.toFixed(2) + ')'; }
+  else if (vivo && L.t >= T_CRITICO) { al.className = 'activa'; al.textContent = '¡TEMPERATURA DE ACEITE ' + L.t.toFixed(0) + ' °C!'; }
   else if (ua && Date.now() - ua.fin < 120000) { al.className = 'pasada'; al.textContent = 'Presión baja en la vuelta ' + ua.vuelta + ' (' + hace(ua.fin) + ', mín. margen ' + ua.min.toFixed(2) + ' bar)'; }
   else al.className = '';
   const sd = ['sin SD', 'grabando', 'ERROR SD'][L.sd] || '?';
@@ -297,7 +328,7 @@ function escuchar(ruta, alCambiar) {
 let esVueltas = null;
 function aObjeto(x) { if (!x) return {}; if (Array.isArray(x)) { const o = {}; x.forEach((v, i) => { if (v != null) o[i] = v; }); return o; } return x; }
 async function cambiarSesion(ses) {
-  st.ses = ses; st.info = null; st.vueltas = {}; st.puntos = []; st.avisos = []; st.vista = null;
+  st.ses = ses; st.info = null; st.vueltas = {}; st.puntos = []; st.avisos = []; st.vista = null; st.hist = {};
   if (DEMO) return;
   if (esVueltas) esVueltas.close();
   esVueltas = escuchar('sesiones/' + ses + '/vueltas', d => { st.vueltas = aObjeto(d); pintarTabla(); });
@@ -305,6 +336,7 @@ async function cambiarSesion(ses) {
     const p = aObjeto(await (await fetch(DB + '/sesiones/' + ses + '/p.json')).json());
     const ks = Object.keys(p).map(Number).sort((a, b) => a - b);
     st.puntos = ks.map(k => [p[k][0], p[k][1], p[k][8]]).filter(q => q[0]).concat(st.puntos);
+    for (const k of ks) if (!st.hist[k]) st.hist[k] = p[k];
   } catch (e) { /* sin historico: se dibuja desde ahora */ }
   pedirInfo(ses);
 }
@@ -448,6 +480,55 @@ function comprobarMensaje() {
   }
 }
 setInterval(comprobarMensaje, 1000);
+
+// ------------------------------------------------------------ historico al pinchar un valor
+let varModal = 't';
+function dibujarModal() {
+  const V = VARIABLES[varModal];
+  $('modalTit').textContent = V.titulo + (st.ses ? ' · sesión ' + st.ses : '');
+  $('modalVars').innerHTML = Object.entries(VARIABLES).map(([k, x]) =>
+    '<button type="button" data-v="' + k + '" class="' + (k === varModal ? 'sel' : '') + '">' + x.titulo.split(' (')[0] + '</button>').join('');
+  const s = serieDe(st.hist, varModal);
+  graficaLinea($('modalGraf'), { xs: s.xs, ys: s.ys, vueltas: s.vueltas, unidad: V.unidad, refs: V.refs, desdeCero: V.desdeCero, alto: 260,
+    extra: i => { const f = st.hist[s.xs[i]]; return f && f[8] ? ' · vuelta ' + f[8] : ''; } });
+}
+document.querySelectorAll('.dato[data-var]').forEach(d => d.addEventListener('click', () => { varModal = d.dataset.var; $('modal').classList.add('abierto'); dibujarModal(); }));
+$('modalVars').addEventListener('click', e => { const b = e.target.closest('button[data-v]'); if (b) { varModal = b.dataset.v; dibujarModal(); } });
+$('modalCerrar').addEventListener('click', () => $('modal').classList.remove('abierto'));
+$('modal').addEventListener('click', e => { if (e.target === $('modal')) $('modal').classList.remove('abierto'); });
+addEventListener('keydown', e => { if (e.key === 'Escape') $('modal').classList.remove('abierto'); });
+
+// ------------------------------------------------------------ piloto en pista
+// La lista viene del ESP32 (/pilotos.json de su microSD) en /live/pils; se
+// elige aqui y se escribe en /piloto con el PIN, como los mensajes.
+let pilotoPedido = null, pilotosPintados = '';
+function pintarPiloto() {
+  const L = st.live || {}, lista = Array.isArray(L.pils) ? L.pils : [];
+  const clave = lista.join('|');
+  if (clave !== pilotosPintados) {
+    pilotosPintados = clave;
+    $('selPiloto').innerHTML = '<option value="">—</option>' + lista.map(n => '<option>' + n + '</option>').join('');
+  }
+  if (document.activeElement !== $('selPiloto') && pilotoPedido === null) $('selPiloto').value = L.pil || '';
+  if (!lista.length) $('pilotoEstado').textContent = 'sin lista de pilotos (falta pilotos.json en la microSD)';
+  else if (pilotoPedido !== null && (L.pil || '') === pilotoPedido) { $('pilotoEstado').textContent = 'el coche ya lo sabe ✓'; pilotoPedido = null; }
+  else if (pilotoPedido === null) $('pilotoEstado').textContent = L.pil ? '' : 'sin elegir';
+}
+$('selPiloto').addEventListener('change', async e => {
+  const nombre = e.target.value;
+  if (DEMO) return;
+  let pin = leerPin();
+  if (!pin) { pin = (prompt('PIN del box:') || '').trim(); if (!pin) { pintarPiloto(); return; } }
+  $('pilotoEstado').textContent = 'enviando…';
+  try {
+    const r = await fetch(DB + '/piloto.json', { method: 'PUT', body: JSON.stringify({ nombre, id: Date.now(), pin, ts: { '.sv': 'timestamp' } }) });
+    if (r.status === 401) { guardarPin(''); $('pilotoEstado').textContent = 'PIN incorrecto'; pilotoPedido = null; return; }
+    if (!r.ok) { $('pilotoEstado').textContent = 'no se ha podido guardar (' + r.status + ')'; return; }
+    guardarPin(pin);
+    pilotoPedido = nombre;
+    $('pilotoEstado').textContent = 'guardado, esperando a que lo lea el coche…';
+  } catch (err) { $('pilotoEstado').textContent = 'sin conexión'; }
+});
 
 if (DEMO) demo();
 else if (!DB) { $('config').style.display = 'block'; $('principal').style.display = 'none'; }

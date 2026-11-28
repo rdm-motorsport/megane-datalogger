@@ -4,6 +4,10 @@
     ".write": false,
     "live": { ".read": true },
     "sesiones": { ".read": true },
+    "piloto": {
+      ".write": "newData.child('pin').val() === root.child('config').child('pin').val()",
+      ".validate": "newData.hasChildren(['nombre', 'id', 'ts', 'pin']) && newData.child('nombre').isString() && newData.child('nombre').val().length <= 20 && newData.child('id').isNumber() && newData.child('ts').val() === now"
+    },
     "mensaje": {
       ".write": "newData.child('pin').val() === root.child('config').child('pin').val()",
       ".validate": "newData.hasChildren(['txt', 'id', 'ts', 'pin']) && newData.child('txt').isString() && newData.child('txt').val().length >= 1 && newData.child('txt').val().length <= 30 && newData.child('id').isNumber() && newData.child('ts').val() === now && (!newData.hasChild('cod') || (newData.child('cod').isNumber() && newData.child('cod').val() >= 0 && newData.child('cod').val() <= 9))"

@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RDM Datos</title>
+<!-- Datos del coche de cualquier sesion guardada en Firebase: resumen, tabla
+     por vuelta (tiempo, piloto, aceite) y graficas de toda la sesion.
+     ?ses=AAAAMMDD_HHMMSS  -> abrir una sesion concreta
+     ?db=https://xxx.firebasedatabase.app -> otra base de datos -->
+<style>
+:root {
+  color-scheme: light;
+  --plano: #f4f4f4; --panel: #ffffff; --tinta: #191919; --tinta2: #666666; --borde: rgba(11,11,11,0.10); --linea: #257de0;
+  --mal: #dc3c3d; --malFondo: #fde8e8; --bien: #006c10; --aviso: #b97d00; --avisoFondo: #fff4d6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --plano: #0b0b0b; --panel: #191919; --tinta: #efefef; --tinta2: #9c9c9c; --borde: rgba(255,255,255,0.10); --linea: #338ced;
+    --mal: #eb6263; --malFondo: #3a1515; --bien: #53c556; --aviso: #d28e05; --avisoFondo: #33280d;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --plano: #0b0b0b; --panel: #191919; --tinta: #efefef; --tinta2: #9c9c9c; --borde: rgba(255,255,255,0.10); --linea: #338ced;
+  --mal: #eb6263; --malFondo: #3a1515; --bien: #53c556; --aviso: #d28e05; --avisoFondo: #33280d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--plano); color: var(--tinta); font: 15px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--borde); }
+header h1 { font-size: 17px; margin: 0; }
+.boton { font: inherit; font-size: 13px; color: var(--tinta); background: var(--plano); border: 1px solid var(--borde); border-radius: 99px; padding: 3px 12px; text-decoration: none; cursor: pointer; }
+select { font: inherit; font-size: 14px; color: var(--tinta); background: var(--plano); border: 1px solid var(--borde); border-radius: 6px; padding: 4px 6px; max-width: 100%; }
+.chip { font-size: 13px; color: var(--tinta2); }
+main { padding: 12px 16px; display: grid; gap: 12px; }
+.panel { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 12px; min-width: 0; }
+.panel h2 { font-size: 13px; font-weight: 600; color: var(--tinta2); margin: 0 0 8px; text-transform: uppercase; letter-spacing: .04em; }
+.num { font-variant-numeric: tabular-nums; }
+#resumen { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.dato { background: var(--plano); border-radius: 8px; padding: 8px 10px; min-width: 0; }
+.dato .et { font-size: 12px; color: var(--tinta2); }
+.dato .va { font-size: 22px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dato .va small { font-size: 13px; font-weight: 400; color: var(--tinta2); }
+.dato.aviso { background: var(--avisoFondo); } .dato.aviso .va { color: var(--aviso); }
+.dato.mal { background: var(--malFondo); } .dato.mal .va { color: var(--mal); }
+.tablaCaja { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--borde); white-space: nowrap; }
+th { color: var(--tinta2); font-weight: 600; font-size: 13px; }
+th:first-child, td:first-child, td.izq, th.izq { text-align: left; }
+td.mejor { color: var(--bien); font-weight: 700; }
+td.aviso { color: var(--aviso); font-weight: 600; } td.mal { color: var(--mal); font-weight: 700; }
+.graficas { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 14px; }
+.grafica .tit { font-size: 13px; font-weight: 600; margin-bottom: 18px; }
+.vacio { color: var(--tinta2); padding: 6px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>RDM · Datos</h1>
+  <select id="selSes" aria-label="Sesión"></select>
+  <span id="cargando" class="chip"></span>
+  <span style="flex:1"></span>
+  <a class="boton" href="./">Box</a>
+  <a class="boton" href="estado.html">Estado</a>
+</header>
+<main>
+  <section class="panel">
+    <h2 id="titSes">Sesión</h2>
+    <div id="resumen"><div class="vacio">Elige una sesión.</div></div>
+  </section>
+  <section class="panel">
+    <h2>Vueltas</h2>
+    <div class="tablaCaja"><table id="tabla"></table></div>
+    <div class="chip" style="margin-top:6px">Aceite: máximo de temperatura, mínimo de presión por encima de 1500 rpm y mínimo del margen sobre la presión mínima en cada vuelta. Temperatura en ámbar desde 125 °C y en rojo desde 135 °C.</div>
+  </section>
+  <section class="panel">
+    <h2>Toda la sesión (un punto por segundo)</h2>
+    <div class="graficas" id="graficas"></div>
+  </section>
+</main>
+<script src="graficas.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const DB = (params.get('db') || 'https://rdm-telemetria-default-rtdb.europe-west1.firebasedatabase.app').replace(/\/+$/, '');
+const aObjeto = x => { if (!x) return {}; if (Array.isArray(x)) { const o = {}; x.forEach((v, i) => { if (v != null) o[i] = v; }); return o; } return x; };
+const fmt = ms => { if (!ms && ms !== 0) return '–'; const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000; return m + ':' + s.toFixed(2).padStart(5, '0'); };
+const hms = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+function nombreSesion(id) {
+  const m = /^(\d{4})(\d{2})(\d{2})_(\d{2})(\d{2})/.exec(id);
+  return m ? m[3] + '/' + m[2] + '/' + m[1] + ' ' + m[4] + ':' + m[5] : id + ' (sin hora)';
+}
+const clsT = t => t >= T_CRITICO ? 'mal' : t >= T_AVISO ? 'aviso' : '';
+
+let ses = params.get('ses') || '', datos = null, liveSes = '';
+
+async function listar() {
+  const r = await (await fetch(DB + '/sesiones.json?shallow=true')).json();
+  const ks = Object.keys(r || {}).sort((a, b) => {               // con fecha primero, mas recientes arriba
+    const fa = /^\d{8}_/.test(a), fb = /^\d{8}_/.test(b);
+    return fa !== fb ? (fa ? -1 : 1) : b.localeCompare(a);
+  });
+  try { liveSes = (await (await fetch(DB + '/live/ses.json')).json()) || ''; } catch (e) { }
+  if (!ses) ses = ks[0] || '';
+  $('selSes').innerHTML = ks.map(k => '<option value="' + k + '"' + (k === ses ? ' selected' : '') + '>' +
+    nombreSesion(k) + (k === liveSes ? ' · en curso' : '') + '</option>').join('');
+}
+
+async function cargar() {
+  if (!ses) return;
+  $('cargando').textContent = 'cargando…';
+  try { datos = (await (await fetch(DB + '/sesiones/' + ses + '.json')).json()) || {}; }
+  catch (e) { $('cargando').textContent = 'no se ha podido cargar'; return; }
+  $('cargando').textContent = ses === liveSes ? 'en curso: se actualiza cada 15 s' : '';
+  pintar();
+}
+
+function pintar() {
+  const p = aObjeto(datos.p), vueltas = aObjeto(datos.vueltas), pil = aObjeto(datos.pilotos), info = datos.info || {};
+  const ks = Object.keys(p).map(Number).sort((a, b) => a - b);
+  const pilKs = Object.keys(pil).map(Number).sort((a, b) => a - b);
+  const pilotoEn = s => { let n = ''; for (const k of pilKs) { if (k <= s) n = pil[k]; else break; } return n; };
+  // estadisticas por vuelta (los puntos llevan el numero de la vuelta en curso)
+  const porVuelta = {};
+  for (const k of ks) {
+    const f = p[k], n = f[8]; if (!n) continue;
+    const v = porVuelta[n] || (porVuelta[n] = { tmax: -1e9, pmin: 1e9, mmin: 1e9, rpm: 0, vmax: 0, fin: k });
+    v.tmax = Math.max(v.tmax, f[5]); v.rpm = Math.max(v.rpm, f[3]); v.vmax = Math.max(v.vmax, f[2]); v.fin = k;
+    if (f[3] > 1500) v.pmin = Math.min(v.pmin, f[4]);
+    if (f[3] > 400) v.mmin = Math.min(v.mmin, f[6]);
+  }
+  const ns = Object.keys(vueltas).map(Number).filter(n => vueltas[n] > 0).sort((a, b) => a - b);
+  const mejor = ns.length ? Math.min(...ns.map(n => vueltas[n])) : 0;
+  const nMejor = ns.find(n => vueltas[n] === mejor);
+  // resumen
+  const T = ks.map(k => p[k][5]), P = ks.filter(k => p[k][3] > 1500).map(k => p[k][4]), M = ks.filter(k => p[k][3] > 400).map(k => p[k][6]);
+  const pilotos = [...new Set(Object.values(pil).filter(Boolean))];
+  const tmax = T.length ? Math.max(...T) : null;
+  $('titSes').textContent = 'Sesión ' + nombreSesion(ses) + (info.circuito ? ' · ' + info.circuito : '');
+  const caja = (et, va, cls) => '<div class="dato ' + (cls || '') + '"><div class="et">' + et + '</div><div class="va num">' + va + '</div></div>';
+  $('resumen').innerHTML = !ks.length ? '<div class="vacio">Esta sesión no tiene datos guardados.</div>' : [
+    caja('Vueltas', ns.length),
+    caja('Mejor vuelta', mejor ? fmt(mejor) + (nMejor && pilotoEn(porVuelta[nMejor] ? porVuelta[nMejor].fin : 0) ? ' <small>' + pilotoEn(porVuelta[nMejor].fin) + '</small>' : '') : '–'),
+    caja('Pilotos', pilotos.length ? pilotos.join(', ') : '–'),
+    caja('Duración', hms(ks[ks.length - 1] - ks[0])),
+    caja('Temp. aceite máx.', tmax != null ? tmax.toFixed(1) + ' <small>°C</small>' : '–', tmax != null ? clsT(tmax) : ''),
+    caja('Presión mín. (>1500 rpm)', P.length ? Math.min(...P).toFixed(2) + ' <small>bar</small>' : '–'),
+    caja('Margen mínimo', M.length ? Math.min(...M).toFixed(2) + ' <small>bar</small>' : '–', M.length && Math.min(...M) < 0 ? 'aviso' : ''),
+  ].join('');
+  // tabla por vuelta
+  $('tabla').innerHTML = !ns.length ? '<tr><td class="vacio">Sin vueltas cerradas.</td></tr>' :
+    '<tr><th>Vuelta</th><th>Tiempo</th><th>Dif.</th><th class="izq">Piloto</th><th>T. aceite máx.</th><th>P mín.</th><th>Margen mín.</th><th>rpm máx.</th><th>km/h máx.</th></tr>' +
+    ns.map(n => {
+      const t = vueltas[n], v = porVuelta[n];
+      return '<tr><td>' + n + '</td><td class="' + (t === mejor ? 'mejor' : '') + '">' + fmt(t) + '</td><td>' + (t === mejor ? '' : '+' + ((t - mejor) / 1000).toFixed(2)) + '</td>' +
+        '<td class="izq">' + (v ? pilotoEn(v.fin) || '–' : '–') + '</td>' +
+        (v ? '<td class="' + clsT(v.tmax) + '">' + v.tmax.toFixed(1) + '</td><td>' + (v.pmin < 1e9 ? v.pmin.toFixed(2) : '–') + '</td><td class="' + (v.mmin < 0 ? 'aviso' : '') + '">' + (v.mmin < 1e9 ? v.mmin.toFixed(2) : '–') + '</td><td>' + Math.round(v.rpm) + '</td><td>' + Math.round(v.vmax) + '</td>'
+           : '<td colspan="5" class="chip">sin puntos</td>') + '</tr>';
+    }).join('');
+  // graficas
+  $('graficas').innerHTML = Object.entries(VARIABLES).map(([k, V]) => '<div class="grafica"><div class="tit">' + V.titulo + ' <span class="chip">(' + V.unidad + ')</span></div><div id="g_' + k + '"></div></div>').join('');
+  for (const [k, V] of Object.entries(VARIABLES)) {
+    const s = serieDe(p, k);
+    graficaLinea($('g_' + k), { xs: s.xs, ys: s.ys, vueltas: s.vueltas, unidad: V.unidad, refs: V.refs, desdeCero: V.desdeCero, alto: 190,
+      extra: i => { const f = p[s.xs[i]]; const pl = pilotoEn(s.xs[i]); return (f && f[8] ? ' · vuelta ' + f[8] : '') + (pl ? ' · ' + pl : ''); } });
+  }
+}
+
+$('selSes').addEventListener('change', e => { ses = e.target.value; history.replaceState(null, '', '?ses=' + encodeURIComponent(ses)); cargar(); });
+let ancho = innerWidth;
+addEventListener('resize', () => { if (datos && Math.abs(innerWidth - ancho) > 30) { ancho = innerWidth; pintar(); } });
+setInterval(() => { if (ses && ses === liveSes && !document.hidden) cargar(); }, 15000);
+listar().then(cargar);
+</script>
+</body>
+</html>

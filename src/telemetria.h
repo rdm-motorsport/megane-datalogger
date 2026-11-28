@@ -49,6 +49,7 @@ struct FotoTelemetria {
   uint32_t gpsErrores;      // tramas UBX con checksum mal (acumulado)
   bool     bt;              // RealDash conectado
   uint32_t epochUtc;        // hora UTC actual del GPS (s desde 1970), 0 = aun no hay
+  uint32_t sdPerdidas;      // lineas que no cupieron en los buffers de la SD (acumulado)
 };
 
 // Lee /telemetria.json de la microSD y, si esta bien, arranca la WiFi y la
@@ -73,6 +74,9 @@ void imprimirTelemetria();
 // que llego). Los que llegan con mas de MENSAJE_CADUCA_S de retraso se ignoran.
 // cod (si no es nullptr): 1 BOX, 2 AZUL, 3 AMARILLA, 4 VAMOS!, 5 texto libre; 0 sin mensaje.
 bool mensajeBox(char* out, size_t n, uint8_t* cod = nullptr);
+
+// Piloto en pista (lo elige el box en la web; "" si no se sabe).
+void pilotoActual(char* out, size_t n);
 
 // Motivo del ultimo arranque en texto corto ("encendido", "brownout", "panico"...)
 const char* motivoArranque();

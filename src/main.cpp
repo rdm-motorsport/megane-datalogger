@@ -139,9 +139,9 @@ uint32_t periodoMediana = 0;  // us, diagnostico
 // Todos llevan la columna ms (millis desde el arranque) para cruzarlos.
 const bool LOG_PULSOS = true;
 SPIClass spiSD(HSPI);
-Registro regDatos;
-Registro regPulsos;
-Registro regGps;
+Registro regDatos(8192);     // ~3 KB/s
+Registro regPulsos(6144);    // hasta ~2,5 KB/s a 6500 rpm
+Registro regGps(4096);       // ~1,5 KB/s
 const unsigned long VOLCADO_MS = 1000;
 const unsigned long CONGELAR_VUELTA_MS = 10000;   // RealDash: tiempo que se queda la vuelta recien terminada
 bool grabacionDetenida = false;   // al recibir un comando por el puerto serie
@@ -312,7 +312,7 @@ void setup() {
     regDatos.abrir(*fs, ruta,
         "ms,presion_bar,temp_c,rpm,rpm_cruda,periodo_us,descartados,"
         "p_esperada_bar,margen_bar,rail5_v,rail3v3_v,a0_v,a1_v,a2_v,a3_v,"
-        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt,heap,trabajo_ms,sd_ms,bt_ms");
+        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt,heap,trabajo_ms,sd_ms,bt_ms,piloto");
     if (LOG_PULSOS) {
       snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
       regPulsos.abrir(*fs, ruta, "t_us");
@@ -527,14 +527,18 @@ void loop() {
   if (!margenValido) margen = 0;
 
   // ---------- Registro ----------
+  static char pilotoLog[20] = "";
+  static unsigned long ultimoPiloto = 0;
+  if (millis() - ultimoPiloto > 1000) { ultimoPiloto = millis(); pilotoActual(pilotoLog, sizeof(pilotoLog)); }
   regDatos.printf("%lu,%.3f,%.2f,%.0f,%.0f,%lu,%lu,%.3f,%.3f,%.4f,%.4f,"
-                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d,%lu,%u,%u,%u\n",
+                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d,%lu,%u,%u,%u,%s\n",
                   millis(), presionFilt, tempFilt, rpmFilt, rpm,
                   (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
                   pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
                   psi, rNTC, temp, realdash.hasClient() ? 1 : 0,
                   (unsigned long)ESP.getFreeHeap(),
-                  msTrabajoUltimo, msSdUltimo, msBtUltimo);   // tiempos del loop anterior
+                  msTrabajoUltimo, msSdUltimo, msBtUltimo,     // tiempos del loop anterior
+                  pilotoLog);
   msSdUltimo = 0;
 
   ponerFechaConGps();
@@ -556,6 +560,7 @@ void loop() {
     f.btFallos = btFallos; f.btDesconexiones = btDesconexiones;
     f.gpsErrores = gnss.nErrores; f.bt = realdash.hasClient();
     f.epochUtc = gnss.epochUtc ? gnss.epochUtc + (millis() - gnss.msEpoch) / 1000 : 0;
+    f.sdPerdidas = Registro::lineasPerdidas();
     actualizarTelemetria(f);
   }
 
@@ -564,9 +569,8 @@ void loop() {
     ultimoVolcado = millis();
     regDatos.volcar();
     regPulsos.volcar();
-    regGps.volcar();
-    msSdUltimo = millis() - ultimoVolcado;
-    if (msSdUltimo > diagAcum.sdMaxMs) diagAcum.sdMaxMs = msSdUltimo;
+    regGps.volcar();                         // no espera: escribe la tarea "sd" (nucleo 0)
+    msSdUltimo = Registro::msUltimaEscritura();
   }
 
   // ---------- Envio a RealDash ----------
@@ -742,9 +746,9 @@ void loop() {
                     (unsigned long)gnss.nDetecciones, (unsigned long)gnss.nPerdidas);
     }
     Serial.printf("         Diag: loop %u/s, mas lento %u ms, SD max %u ms, BT max %u ms, "
-                  "BT rechazos %lu, BT desconexiones %u, GPS %u/s\n",
+                  "BT rechazos %lu, BT desconexiones %u, GPS %u/s, SD lineas perdidas %lu\n",
                   diagUltimo.loops, diagUltimo.trabajoMaxMs, diagUltimo.sdMaxMs,
-                  diagUltimo.btMaxMs, (unsigned long)btFallos, btDesconexiones, diagUltimo.gps);
+                  diagUltimo.btMaxMs, (unsigned long)btFallos, btDesconexiones, diagUltimo.gps, (unsigned long)Registro::lineasPerdidas());
     realdash.imprimir();
     imprimirTelemetria();
     if (crono.estado == 0) {
@@ -770,6 +774,7 @@ void loop() {
   if (millis() - inicioVentana >= 1000) {
     inicioVentana = millis();
     diagAcum.gps = gnss.nPvt - pvtAntes;
+    diagAcum.sdMaxMs = Registro::leerMsEscrituraMax();   // escritura a la tarjeta mas lenta (tarea aparte)
     pvtAntes = gnss.nPvt;
     diagUltimo = diagAcum;
     diagAcum = Diag();

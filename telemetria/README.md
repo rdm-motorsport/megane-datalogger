@@ -29,6 +29,16 @@ En la página del box, botones **BOX, AZUL, AMARILLA, VAMOS!** y texto libre (m�
 - En RealDash: volver a importar `megane.xml` y añadir al dashboard un indicador de **texto** con la entrada «MEGANE: Mensaje box». Sin mensaje recibe un espacio (recuadro vacío).
 - Cambiar el PIN: `firebase database:set /config/pin` con un fichero que contenga `"nuevo_pin"` (entre comillas, como texto).
 
+## Datos de las sesiones (`web/datos.html`)
+
+https://rdm-telemetria.web.app/datos.html (`?ses=<id>`): selector de sesiones guardadas, resumen (vueltas, mejor, pilotos, duración, temperatura máxima, presión y margen mínimos), tabla por vuelta (tiempo, piloto, temperatura máxima, presión mínima por encima de 1500 rpm, margen mínimo, rpm y km/h máximos) y gráficas de toda la sesión. En la página del box, al pinchar en un valor (presión, temperatura, rpm, velocidad) se abre el histórico de la sesión en curso.
+
+**Temperatura del aceite:** aviso desde 125 °C (ámbar) y crítico desde 135 °C (rojo y banner en el box). El aviso de presión del box necesita 2 segundos seguidos de margen negativo.
+
+## Piloto en pista
+
+La lista sale de `/pilotos.json` de la microSD (`{"pilotos": ["Samu", "Chamorro", "Ray"]}`, ejemplo en `pilotos.ejemplo.json`); se cambia sin recompilar. El ESP32 la publica en `/live/pils`. En la web del box se elige el piloto (con el PIN) y se guarda en `/piloto`; el ESP32 lo lee cada 3 s y lo apunta en `/live/pil`, en `/sesiones/<id>/pilotos/<seg>` (cada cambio) y en la columna `piloto` del `_log.csv`.
+
 ## Salud del datalogger (`web/estado.html`)
 
 Página aparte, para diagnosticar sin llenar la del box: https://rdm-telemetria.web.app/estado.html (`?ses=<id>` para una sesión concreta). Muestra el estado ahora con marcas *bien / vigilar / mal* (umbrales provisionales, en `UMBRALES`), los eventos de la sesión (desconexiones de RealDash, caídas de WiFi, envíos fallidos, picos lentos) y gráficas por segundo.

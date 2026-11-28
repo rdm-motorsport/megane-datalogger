@@ -521,9 +521,19 @@ void loop() {
 
   // ---------- Margen de presion respecto a lo esperado ----------
   // Negativo = por debajo de lo que deberia dar a ese regimen.
-  float pEsperada = fminf(P_MESETA, P_ORDENADA + rpmFilt * P_PENDIENTE);
+  // Las rpm de la curva van con el mismo filtro que la presion: si no, al
+  // subir de vueltas la minima sube antes que la presion filtrada y el margen
+  // da picos negativos de un segundo (15 de los 25 negativos del 28/11).
+  static float rpmMargen = 0;
+  rpmMargen += ALFA_PRESION * (rpmFilt - rpmMargen);
+  // Tampoco cuenta los primeros 5 s con el motor en marcha (al arrancar la
+  // presion aun esta subiendo).
+  static unsigned long motorDesde = 0;
+  if (rpmFilt <= 400) motorDesde = 0;
+  else if (!motorDesde) motorDesde = millis();
+  float pEsperada = fminf(P_MESETA, P_ORDENADA + rpmMargen * P_PENDIENTE);
   float margen = presionFilt - pEsperada;
-  bool margenValido = (rpmFilt > 400);   // sin motor girando no significa nada
+  bool margenValido = motorDesde && millis() - motorDesde > 5000;   // sin motor girando no significa nada
   if (!margenValido) margen = 0;
 
   // ---------- Registro ----------

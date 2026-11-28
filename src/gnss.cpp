@@ -1,22 +1,21 @@
 #include "gnss.h"
-#include <SparkFun_u-blox_GNSS_v3.h>
 
 DatosGnss gnss;
 
 // ==========================================================
-//  Configuracion: la del GPS manda.
-//  Por defecto el datalogger NO envia nada al modulo: solo busca a que
-//  velocidad esta el puerto y decodifica lo que llega. La configuracion
-//  buena es la que Adri guarda en la flash del C102-F9R.
-//
-//  CONFIGURAR_GPS = true activa la red de seguridad de antes: al arrancar
-//  aplica en RAM (sin tocar la flash del modulo) lo minimo para que salgan
-//  los mensajes que usamos. Solo para salir del paso si el modulo llega
-//  sin configurar.
+//  Configuracion
+//  La buena es la que Adri guarda en la flash del C102-F9R. Si en la microSD
+//  hay /gps.json con "configurar": true (o no hay fichero: provisionalmente
+//  activado), al encontrar el modulo se le manda en RAM (sin tocar su flash)
+//  lo que necesitamos: UBX sin NMEA por el UART1, NAV-PVT, ESF-INS y
+//  ESF-STATUS, la frecuencia y el modelo automotive. Lo de la IMU (brazo de
+//  la antena, alineacion) solo si viene en /gps.json; si no, se queda lo de
+//  la flash. Si el modulo se reinicia, la RAM se pierde: por eso se vuelve
+//  a mandar cada vez que se le encuentra.
 // ==========================================================
-static const bool CONFIGURAR_GPS = false;
-static const uint8_t PRIO_HZ = 10;                  // solo con CONFIGURAR_GPS
-static const uint32_t BAUDIOS_OBJETIVO = 115200;    // solo con CONFIGURAR_GPS
+static ConfigGps cfg;
+static const uint32_t BAUDIOS_OBJETIVO = 115200;
+void configGnss(const ConfigGps& c) { cfg = c; }
 
 // Lo que necesitamos que mande el modulo por el UART1:
 //   UBX-NAV-PVT (0x01 0x07)    posicion, velocidad y hora
@@ -24,7 +23,6 @@ static const uint32_t BAUDIOS_OBJETIVO = 115200;    // solo con CONFIGURAR_GPS
 //   UBX-ESF-STATUS (0x10 0x10) estado de la fusion de sensores
 // Si falta alguno, se avisa por el monitor serie y en RealDash (3206).
 
-static HardwareSerial* puertoGnss = nullptr;
 static Registro* regGnss = nullptr;
 
 const char* cabeceraGnss() {
@@ -147,8 +145,13 @@ static Lector lec;
 
 static void sumar(uint8_t c) { lec.cka += c; lec.ckb += lec.cka; }
 
+static volatile int8_t ackValset = 0;   // 1 ACK, -1 NAK, 0 esperando
+
 static void tramaCompleta() {
   gnss.nUbx++;
+  gnss.msUltimaTrama = millis();
+  if (lec.clase == 0x05 && lec.len >= 2 && lec.buf[0] == 0x06 && lec.buf[1] == 0x8A)
+    ackValset = (lec.id == 0x01) ? 1 : -1;   // respuesta a CFG-VALSET
   if (lec.clase == 0x01 && lec.id == 0x07 && lec.len >= 92) decodificarPVT(lec.buf);
   else if (lec.clase == 0x10 && lec.id == 0x15 && lec.len >= 36) decodificarINS(lec.buf);
   else if (lec.clase == 0x10 && lec.id == 0x10) decodificarEstado(lec.buf, lec.len);
@@ -159,7 +162,7 @@ static void procesarByte(uint8_t c) {
   if (lec.est == Lector::SYNC1) {
     if (c == '$') { lec.enNmea = true; lec.largoNmea = 0; }
     else if (lec.enNmea) {
-      if (c == '\n') { if (lec.largoNmea > 8) gnss.nNmea++; lec.enNmea = false; }
+      if (c == '\n') { if (lec.largoNmea > 8) { gnss.nNmea++; gnss.msUltimaTrama = millis(); } lec.enNmea = false; }
       else if (++lec.largoNmea > 120 || c < 0x20) lec.enNmea = (c == '\r');
     }
   }
@@ -192,74 +195,148 @@ static void procesarByte(uint8_t c) {
   }
 }
 
-// ---------------------------------------------------------------- arranque
-// Escucha a una velocidad y dice si ha visto algo valido (UBX con checksum
-// correcto o una linea NMEA). No envia nada al modulo.
-static bool escuchar(HardwareSerial& p, int rx, int tx, uint32_t baudios, uint32_t ms) {
-  p.end();
-  p.begin(baudios, SERIAL_8N1, rx, tx);
-  delay(20);
-  while (p.available()) p.read();
+// ---------------------------------------------------------------- busqueda y configuracion
+// No bloquea: atenderGnss() va probando velocidades (1,2 s cada una) hasta
+// que oye algo valido (UBX con checksum correcto o NMEA), y vuelve a buscar
+// si deja de llegar nada durante 3 s. Asi da igual que el modulo arranque
+// mas tarde que el ESP32 o que se reinicie en marcha.
+static HardwareSerial* pto = nullptr;
+static int pinRx = -1, pinTx = -1;
+static const uint32_t CANDIDATOS[] = {115200, 38400, 230400, 460800, 9600};
+static const int N_CAND = sizeof(CANDIDATOS) / sizeof(CANDIDATOS[0]);
+static const uint32_t ESCUCHA_MS = 1200, PERDIDO_MS = 3000;
+enum class Fase : uint8_t { BUSCANDO, CONFIG, CAMBIO_BAUDIOS, CONECTADO };
+static Fase fase = Fase::BUSCANDO;
+static int idxBaud = -1;
+static uint32_t tFase = 0, ubx0 = 0, nmea0 = 0;
+
+static void abrirPuerto(uint32_t baudios) {
+  pto->end();
+  pto->setRxBufferSize(4096);       // margen para las escrituras lentas en la SD
+  pto->begin(baudios, SERIAL_8N1, pinRx, pinTx);
   lec = Lector();
-  uint32_t ubx0 = gnss.nUbx, nmea0 = gnss.nNmea;
-  uint32_t t0 = millis();
-  while (millis() - t0 < ms) {
-    while (p.available()) procesarByte(p.read());
-    if (gnss.nUbx > ubx0 || gnss.nNmea > nmea0 + 1) return true;
-    delay(2);
-  }
-  return false;
+  ubx0 = gnss.nUbx; nmea0 = gnss.nNmea;
+  tFase = millis();
 }
 
-// Red de seguridad: configuracion minima en RAM (solo con CONFIGURAR_GPS).
-static uint32_t configurarEnRam(HardwareSerial& p, int rx, int tx, uint32_t baudios) {
-  static SFE_UBLOX_GNSS_SERIAL modulo;
-  if (!modulo.begin(p, 1000)) return baudios;
-  const uint8_t RAM = VAL_LAYER_RAM;
-  modulo.setUART1Output(COM_TYPE_UBX, RAM);
-  modulo.setVal8(UBLOX_CFG_I2COUTPROT_UBX, 0, RAM);
-  modulo.setVal8(UBLOX_CFG_I2COUTPROT_NMEA, 0, RAM);
-  modulo.setVal8(UBLOX_CFG_MSGOUT_UBX_NAV_PVT_UART1, 1, RAM);
-  modulo.setVal8(UBLOX_CFG_MSGOUT_UBX_ESF_INS_UART1, 1, RAM);
-  modulo.setVal8(UBLOX_CFG_MSGOUT_UBX_ESF_STATUS_UART1, 1, RAM);
-  modulo.setVal8(UBLOX_CFG_NAVSPG_DYNMODEL, DYN_MODEL_AUTOMOTIVE, RAM);
-  modulo.setVal8(UBLOX_CFG_RATE_NAV_PRIO, PRIO_HZ, RAM);
-  modulo.setVal8(UBLOX_CFG_SFIMU_AUTO_MNTALG_ENA, 1, RAM);
-  if (BAUDIOS_OBJETIVO && BAUDIOS_OBJETIVO != baudios) {
-    modulo.setSerialRate(BAUDIOS_OBJETIVO, COM_PORT_UART1, RAM);
-    delay(100);
-    if (escuchar(p, rx, tx, BAUDIOS_OBJETIVO, 1500)) return BAUDIOS_OBJETIVO;
-    escuchar(p, rx, tx, baudios, 500);                 // vuelta atras
+static void enviarUbx(uint8_t clase, uint8_t id, const uint8_t* pl, uint16_t len) {
+  uint8_t cab[6] = {0xB5, 0x62, clase, id, (uint8_t)(len & 0xFF), (uint8_t)(len >> 8)};
+  uint8_t a = 0, b = 0;
+  for (int i = 2; i < 6; i++) { a += cab[i]; b += a; }
+  for (uint16_t i = 0; i < len; i++) { a += pl[i]; b += a; }
+  pto->write(cab, 6);
+  pto->write(pl, len);
+  uint8_t ck[2] = {a, b};
+  pto->write(ck, 2);
+}
+
+// UBX-CFG-VALSET en la capa RAM. El tamano del valor sale de la clave (bits 28-30).
+struct Valset {
+  uint8_t b[4 + 20 * 8];
+  uint16_t n = 4;
+  Valset() { b[0] = 0; b[1] = 0x01; b[2] = b[3] = 0; }     // version 0, capa RAM
+  void add(uint32_t clave, int32_t v) {
+    uint8_t tam = (clave >> 28) & 7;
+    int bytes = tam <= 2 ? 1 : tam == 3 ? 2 : 4;
+    if (n + 4 + bytes > sizeof(b)) return;
+    for (int i = 0; i < 4; i++) b[n++] = clave >> (8 * i);
+    for (int i = 0; i < bytes; i++) b[n++] = (uint32_t)v >> (8 * i);
   }
-  return baudios;
+  void enviar() { ackValset = 0; enviarUbx(0x06, 0x8A, b, n); }
+};
+
+static void enviarConfig() {
+  Valset v;
+  v.add(0x10740001, 1);                  // CFG-UART1OUTPROT-UBX
+  v.add(0x10740002, 0);                  // CFG-UART1OUTPROT-NMEA (fuera)
+  v.add(0x20910007, 1);                  // CFG-MSGOUT-UBX_NAV_PVT_UART1
+  v.add(0x20910115, 1);                  // CFG-MSGOUT-UBX_ESF_INS_UART1
+  v.add(0x20910106, 1);                  // CFG-MSGOUT-UBX_ESF_STATUS_UART1
+  v.add(0x30210001, cfg.medidaMs);       // CFG-RATE-MEAS (ms)
+  v.add(0x30210002, 1);                  // CFG-RATE-NAV
+  v.add(0x20210004, cfg.navPrioHz);      // CFG-RATE-NAV_PRIO (0 = apagado)
+  v.add(0x20110021, 4);                  // CFG-NAVSPG-DYNMODEL = automotive
+  if (cfg.alineacionAuto >= 0) v.add(0x10060027, cfg.alineacionAuto);   // CFG-SFIMU-AUTO_MNTALG_ENA
+  if (cfg.hayBrazo) {                    // CFG-SFIMU-IMU2ANT_LA_X/Y/Z (cm)
+    v.add(0x30060020, cfg.brazoCm[0]);
+    v.add(0x30060021, cfg.brazoCm[1]);
+    v.add(0x30060022, cfg.brazoCm[2]);
+  }
+  v.enviar();
 }
 
 bool iniciarGnss(HardwareSerial& p, int rx, int tx) {
-  puertoGnss = &p;
-  p.setRxBufferSize(4096);      // margen para las escrituras lentas en la SD
-
-  // La velocidad mas probable primero (115200 es la que recomienda el manual).
-  const uint32_t candidatos[] = {115200, 38400, 230400, 460800, 9600};
-  uint32_t encontrado = 0;
-  for (uint32_t b : candidatos) {
-    if (escuchar(p, rx, tx, b, 1200)) { encontrado = b; break; }
-  }
-  if (!encontrado) {
-    p.end();
-    return false;
-  }
-  if (CONFIGURAR_GPS) encontrado = configurarEnRam(p, rx, tx, encontrado);
-
-  gnss.baudios = encontrado;
-  gnss.msInicio = millis();
-  gnss.conectado = true;
-  return true;
+  pto = &p; pinRx = rx; pinTx = tx;
+  fase = Fase::BUSCANDO;
+  idxBaud = -1;
+  tFase = millis() - ESCUCHA_MS;          // empezar ya con la primera velocidad
+  return false;                           // el resultado llega por atenderGnss()
 }
 
 void atenderGnss() {
-  if (!gnss.conectado) return;
-  int n = puertoGnss->available();
-  while (n-- > 0) procesarByte(puertoGnss->read());
+  if (!pto) return;
+  int n = pto->available();
+  while (n-- > 0) procesarByte(pto->read());
+  uint32_t ahora = millis();
+
+  switch (fase) {
+    case Fase::BUSCANDO:
+      if (idxBaud >= 0 && (gnss.nUbx > ubx0 || gnss.nNmea > nmea0 + 1)) {
+        gnss.baudios = CANDIDATOS[idxBaud];
+        gnss.conectado = true;
+        gnss.msInicio = ahora;
+        gnss.nDetecciones++;
+        Serial.printf("GPS encontrado a %lu baudios%s\n", (unsigned long)gnss.baudios,
+                      cfg.configurar ? ", se le manda la configuracion (RAM)" : "");
+        if (cfg.configurar) { enviarConfig(); fase = Fase::CONFIG; tFase = ahora; }
+        else fase = Fase::CONECTADO;
+      } else if (ahora - tFase >= ESCUCHA_MS) {
+        idxBaud = (idxBaud + 1) % N_CAND;
+        abrirPuerto(CANDIDATOS[idxBaud]);
+      }
+      break;
+
+    case Fase::CONFIG:
+      if (ackValset != 0 || ahora - tFase > 1000) {
+        gnss.configOk = ackValset == 1;
+        Serial.printf("GPS: configuracion %s\n", ackValset == 1 ? "aceptada (ACK)" :
+                      ackValset == -1 ? "RECHAZADA (NAK)" : "sin respuesta");
+        if (gnss.baudios != BAUDIOS_OBJETIVO) {
+          Valset v;
+          v.add(0x40520001, BAUDIOS_OBJETIVO);   // CFG-UART1-BAUDRATE
+          v.enviar();
+          pto->flush();
+          delay(20);
+          abrirPuerto(BAUDIOS_OBJETIVO);
+          fase = Fase::CAMBIO_BAUDIOS;
+        } else {
+          fase = Fase::CONECTADO;
+        }
+      }
+      break;
+
+    case Fase::CAMBIO_BAUDIOS:
+      if (gnss.nUbx > ubx0) {
+        gnss.baudios = BAUDIOS_OBJETIVO;
+        Serial.printf("GPS: ahora a %lu baudios\n", (unsigned long)BAUDIOS_OBJETIVO);
+        fase = Fase::CONECTADO;
+      } else if (ahora - tFase > 2000) {
+        gnss.conectado = false;                 // no contesta a la nueva velocidad: buscar otra vez
+        fase = Fase::BUSCANDO; idxBaud = -1; tFase = ahora - ESCUCHA_MS;
+      }
+      break;
+
+    case Fase::CONECTADO:
+      if (ahora - gnss.msUltimaTrama > PERDIDO_MS && ahora - gnss.msInicio > PERDIDO_MS) {
+        Serial.println("GPS: no llega nada desde hace 3 s, se vuelve a buscar");
+        gnss.conectado = false;
+        gnss.nPerdidas++;
+        fase = Fase::BUSCANDO;
+        idxBaud = -1;                           // empezar por 115200 otra vez
+        tFase = ahora - ESCUCHA_MS;
+      }
+      break;
+  }
 }
 
 const char* avisoGnss() {

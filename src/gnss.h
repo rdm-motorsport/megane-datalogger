@@ -2,16 +2,16 @@
 // ==========================================================
 //  GPS + IMU por UART (u-blox, pensado para el ZED-F9R del C102-F9R)
 //
-//  - SOLO LECTURA: no se envia ninguna configuracion al modulo. Manda la
-//    que tenga guardada en su flash (la gestiona Adri). Se busca la
-//    velocidad del puerto escuchando y se decodifican los mensajes UBX.
+//  - La configuracion buena es la de la flash del modulo (la gestiona Adri).
+//    Con /gps.json "configurar": true (o sin fichero, provisionalmente) se
+//    le manda en RAM lo minimo que necesitamos al encontrarlo (ver gnss.cpp).
+//  - El modulo se busca sin bloquear y sin limite de tiempo, probando
+//    velocidades, y se vuelve a buscar si deja de llegar nada.
 //  - Posicion y velocidad: UBX-NAV-PVT.
 //  - Aceleraciones y giros en ejes del coche, sin gravedad: UBX-ESF-INS
 //    (solo validos cuando la fusion de sensores esta calibrada).
 //  - Estado de la fusion: UBX-ESF-STATUS.
 //  - Si falta algun mensaje se avisa (avisoGnss) sin tocar el modulo.
-//  - En gnss.cpp, CONFIGURAR_GPS = true vuelve a aplicar una configuracion
-//    minima en RAM al arrancar (red de seguridad, desactivada).
 //  Si no hay modulo conectado, todo lo demas funciona igual.
 // ==========================================================
 #include <Arduino.h>
@@ -50,15 +50,32 @@ struct DatosGnss {
   uint32_t nNmea = 0;           // lineas NMEA (se ignoran)
   uint32_t nErrores = 0;        // tramas UBX con checksum mal
   uint32_t msInicio = 0;        // millis() al detectar el modulo
+  uint32_t msUltimaTrama = 0;   // millis() de la ultima trama valida (UBX o NMEA)
+  uint32_t nDetecciones = 0;    // veces que se ha encontrado el modulo
+  uint32_t nPerdidas = 0;       // veces que se ha dejado de oir
+  bool     configOk = false;    // el modulo acepto la configuracion (ACK)
+};
+
+// Lo que se le manda al modulo (en RAM). Se lee de /gps.json de la microSD.
+struct ConfigGps {
+  bool     configurar = true;   // provisional: activado si no hay /gps.json
+  uint16_t medidaMs = 100;      // CFG-RATE-MEAS: 100 ms = 10 Hz
+  uint8_t  navPrioHz = 0;       // CFG-RATE-NAV_PRIO: 0 = apagado
+  int8_t   alineacionAuto = -1; // CFG-SFIMU-AUTO_MNTALG_ENA: -1 = no tocar
+  bool     hayBrazo = false;    // CFG-SFIMU-IMU2ANT_LA_X/Y/Z: solo si viene en el fichero
+  int16_t  brazoCm[3] = {0, 0, 0};
 };
 
 extern DatosGnss gnss;
 
-// Busca el modulo escuchando a varias velocidades (sin enviarle nada).
-// Si no hay nada conectado, tarda unos 6 s en rendirse.
+// Antes de iniciarGnss: que configuracion mandar al encontrar el modulo.
+void configGnss(const ConfigGps& c);
+
+// Empieza a buscar el modulo. No bloquea: la busqueda sigue en atenderGnss()
+// probando velocidades, sin limite de tiempo, y se repite si se pierde.
 bool iniciarGnss(HardwareSerial& puerto, int pinRx, int pinTx);
 
-// Llamar a menudo (cada pocos ms): lee el puerto y procesa los mensajes.
+// Llamar a menudo (cada pocos ms): busca el modulo, lo configura y procesa los mensajes.
 void atenderGnss();
 
 // Texto con lo que falta (por ejemplo "no llega UBX-ESF-INS"), o "" si todo llega.

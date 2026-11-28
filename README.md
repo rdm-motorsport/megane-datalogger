@@ -120,10 +120,11 @@ Todo está en `src/main.cpp`. El `loop()` da una vuelta cada ~50 ms (~20 Hz):
    - Sin tarjeta, todo lo demás funciona igual.
 7. **GPS e IMU externos** (`src/gnss.*`), opcional
    - Un u-blox por UART en **GPIO16** (entra del GPS) y **GPIO17** (sale hacia el GPS). Con el C102-F9R: pin 3 (TxD) → GPIO16, pin 2 (RxD) → GPIO17 y pin 13 (GND) → GND del conector frontal de 14 pines, a 3,3 V. **No usar su D-SUB**, que es RS-232. Pensado para el **ZED-F9R** (kit C102-F9R), que fusiona GPS e IMU y da los G y la guiñada ya en los ejes del coche.
-   - **Solo lectura:** al arrancar escucha a varias velocidades hasta encontrarlo y **no le envía ninguna configuración**. Manda la que tenga guardada en su flash. Tiene que sacar por su UART1, en UBX: NAV-PVT, ESF-INS y ESF-STATUS. Si falta alguno, el monitor serie muestra un `AVISO GPS`.
-   - En `src/gnss.cpp`, `CONFIGURAR_GPS = true` vuelve a aplicar al arrancar una configuración mínima en RAM (red de seguridad, desactivada).
+   - **Búsqueda continua:** prueba velocidades sin bloquear (1,2 s cada una) hasta oír UBX o NMEA, sin límite de tiempo. Si deja de llegar nada durante 3 s, vuelve a buscar. Da igual que el módulo arranque tarde o se reinicie.
+   - **Configuración en RAM desde la microSD** (`/gps.json`, ejemplo en `gps.ejemplo.json`). Con `"configurar": true` (y, provisionalmente, si no hay fichero), cada vez que lo encuentra le manda en RAM, sin tocar su flash: UBX sin NMEA por el UART1, NAV-PVT, ESF-INS y ESF-STATUS, `medida_ms` (100 = 10 Hz), `nav_prio_hz` (0 = apagado), modelo automotive y 115200 baudios. Opcionales: `"alineacion_auto": true/false` y `"brazo_antena_cm": [x, y, z]` (ejes del vehículo: x adelante, y derecha, z abajo); si no vienen, se queda lo de la flash. Con `"configurar": false` es solo lectura.
+   - Tiene que sacar por su UART1, en UBX: NAV-PVT, ESF-INS y ESF-STATUS. Si falta alguno, el monitor serie muestra un `AVISO GPS`.
    - Graba `gps_NNNN.csv`, con una línea por posición (10 Hz): posición, velocidad, rumbo, G longitudinal y lateral, guiñada y estado de la fusión. Los G solo valen cuando `ins_valido` = 1.
-   - Si no hay GPS conectado, tarda unos 6 s más en arrancar y sigue sin él.
+   - Si no hay GPS conectado, todo lo demás funciona igual y lo sigue buscando.
 
 ### Tramas RealDash
 

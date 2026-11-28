@@ -10,6 +10,7 @@
 #include "gnss.h"
 #include "cronometro.h"
 #include "telemetria.h"
+#include <ArduinoJson.h>
 #include <sys/time.h>
 #include <time.h>
 
@@ -151,11 +152,16 @@ bool grabacionDetenida = false;   // al recibir un comando por el puerto serie
 const char* ZONA_HORARIA = "CET-1CEST,M3.5.0,M10.5.0/3";   // Madrid, con cambio de hora
 bool nombresConFecha = false;
 
-// ---------- Presion esperada segun regimen (K4M) ----------
-// Rampa hasta ~4000 rpm y meseta en la valvula de descarga.
-const float P_MESETA   = 3.9;      // bar, tope de la valvula
-const float P_ORDENADA = 0.25;     // bar a 0 rpm (extrapolado)
-const float P_PENDIENTE = 0.0009;  // bar por rpm
+// ---------- Presion minima admisible segun regimen (K4M) ----------
+// En el codigo se llama "esperada", pero es el MINIMO: margen = presion - esto,
+// y la alarma salta si es negativo. Regla de 10 psi (0,69 bar) por cada
+// 1000 rpm con tope de 3,0 bar. Con los datos de la tanda del 28/11 (aceite
+// hasta 125 C) no salta nunca; el minimo medido quedo 0,3-0,5 bar por encima.
+// (Antes: min(3,9; 0,25 + 0,0009*rpm), que daba margen negativo el 58 % del
+// tiempo con el aceite caliente.)
+const float P_MESETA   = 3.0;      // bar, tope
+const float P_ORDENADA = 0.0;      // bar a 0 rpm
+const float P_PENDIENTE = 0.00069; // bar por rpm (10 psi por 1000 rpm)
 
 // ---------- Filtrado exponencial ----------
 const float ALFA_PRESION = 0.25;   // rapido: la presion importa al instante
@@ -268,15 +274,37 @@ void setup() {
   spiSD.begin(PIN_SD_SCK, PIN_SD_MISO, PIN_SD_MOSI, PIN_SD_CS);
   Medio medio = iniciarAlmacen(spiSD, PIN_SD_CS, SD_FRECUENCIA);
 
-  // ---------- GPS/IMU (opcional) ----------
-  if (iniciarGnss(Serial2, PIN_GNSS_RX, PIN_GNSS_TX)) {
-    Serial.printf("GPS detectado a %lu baudios en GPIO%d/%d\n",
-                  (unsigned long)gnss.baudios, PIN_GNSS_RX, PIN_GNSS_TX);
-  } else {
-    Serial.println("GPS: no detectado, se sigue sin el");
-  }
-
   fs::FS* fs = fsActivo();
+
+  // ---------- GPS/IMU: se busca sin bloquear (atenderGnss) ----------
+  {
+    ConfigGps c;                               // sin /gps.json: configurar (provisional)
+    if (fs) {
+      File f = fs->open("/gps.json");
+      if (f) {
+        JsonDocument doc;
+        if (deserializeJson(doc, f)) Serial.println("GPS: /gps.json mal escrito, se usan los valores por defecto");
+        else {
+          c.configurar = doc["configurar"] | c.configurar;
+          c.medidaMs = doc["medida_ms"] | c.medidaMs;
+          c.navPrioHz = doc["nav_prio_hz"] | c.navPrioHz;
+          if (doc["alineacion_auto"].is<bool>()) c.alineacionAuto = doc["alineacion_auto"].as<bool>() ? 1 : 0;
+          JsonArray b = doc["brazo_antena_cm"];
+          if (b.size() == 3) {
+            c.hayBrazo = true;
+            for (int i = 0; i < 3; i++) c.brazoCm[i] = b[i] | 0;
+          }
+        }
+        f.close();
+      }
+    }
+    configGnss(c);
+    Serial.printf("GPS: configurar %s (cada %u ms, NAV_PRIO %u Hz%s%s). Buscando el modulo...\n",
+                  c.configurar ? "SI, en RAM" : "NO", c.medidaMs, c.navPrioHz,
+                  c.alineacionAuto >= 0 ? (c.alineacionAuto ? ", alineacion auto" : ", alineacion manual") : "",
+                  c.hayBrazo ? ", brazo de antena" : "");
+    iniciarGnss(Serial2, PIN_GNSS_RX, PIN_GNSS_TX);
+  }
   if (fs) {
     int sesion = siguienteSesion(*fs);
     char ruta[40];
@@ -289,7 +317,7 @@ void setup() {
       snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
       regPulsos.abrir(*fs, ruta, "t_us");
     }
-    if (gnss.conectado) {
+    {                                          // aunque el GPS aparezca mas tarde
       snprintf(ruta, sizeof(ruta), "/gps_%04d.csv", sesion);
       regGps.abrir(*fs, ruta, cabeceraGnss());
       registrarGnssEn(&regGps);
@@ -710,7 +738,8 @@ void loop() {
       if (gnss.nErrores) Serial.printf("         GPS: %lu tramas con checksum mal\n",
                                        (unsigned long)gnss.nErrores);
     } else {
-      Serial.println("         GPS: no conectado");
+      Serial.printf("         GPS: buscando el modulo (encontrado %lu veces, perdido %lu)\n",
+                    (unsigned long)gnss.nDetecciones, (unsigned long)gnss.nPerdidas);
     }
     Serial.printf("         Diag: loop %u/s, mas lento %u ms, SD max %u ms, BT max %u ms, "
                   "BT rechazos %lu, BT desconexiones %u, GPS %u/s\n",
@@ -747,10 +776,25 @@ void loop() {
   }
 
   // Espera de ~30 ms (loop a ~20-25 Hz) atendiendo el GPS y los comandos.
+  // A mitad de la espera se manda otra vez la trama de rpm con el valor
+  // recien calculado: RealDash recibe las rpm el doble de veces (~35/s) y la
+  // barra va menos a saltos al subir o cortar de golpe.
   unsigned long t0 = millis();
+  bool rpmExtra = false;
   do {
     atenderGnss();
     atenderComandosSerie(detenerGrabacion);
+    if (!rpmExtra && millis() - t0 >= 15 && realdash.hasClient()) {
+      rpmExtra = true;
+      actualizarRpm();
+      byte d[8];
+      ponerInt16(d, 0, (int16_t)rpmFilt);
+      ponerInt16(d, 2, (int16_t)(margen * 100));
+      ponerInt16(d, 4, (int16_t)(pEsperada * 100));
+      ponerInt16(d, 6, (int16_t)(margenValido ? 1 : 0));
+      enviarFrame(3203, d);
+      enviarTramas();
+    }
     delay(1);
   } while (millis() - t0 < 30);
 }

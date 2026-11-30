@@ -54,6 +54,16 @@
       <value name="MEGANE: Numero de vuelta" offset="4" length="2" rangeMin="0" rangeMax="500"></value>
       <value name="MEGANE: Telemetria" offset="6" length="2" rangeMin="0" rangeMax="3"></value>
     </frame>
+    <!-- 3211-3213: tiempos como texto "1:23.56" (con units="time" RealDash pierde los decimales) -->
+    <frame id="3211" timeout="2000">
+      <value name="MEGANE: Vuelta en curso txt" units="text"></value>
+    </frame>
+    <frame id="3212" timeout="3000">
+      <value name="MEGANE: Ultima vuelta txt" units="text"></value>
+    </frame>
+    <frame id="3213" timeout="3000">
+      <value name="MEGANE: Mejor vuelta txt" units="text"></value>
+    </frame>
     <!-- 3209: mensaje del box (trama de texto '55', RealDash 1.4.1 o mas nuevo). 10 s y se borra. -->
     <frame id="3209" timeout="5000">
       <value name="MEGANE: Mensaje box" units="text"></value>

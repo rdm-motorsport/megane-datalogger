@@ -204,7 +204,7 @@ void ponerInt16(byte* buf, int idx, int16_t v) {
 // Las tramas de cada vuelta del loop se juntan y se mandan en UNA sola
 // escritura (enviarTramas). Muchas escrituras pequenas saturan el SPP
 // ("Write Congested") aunque el volumen sea minimo (~1 KB/s).
-byte bufTx[16 * 10 + 128];   // tramas de 16 bytes + una de texto
+byte bufTx[16 * 10 + 256];   // tramas de 16 bytes + las de texto
 size_t nTx = 0;
 
 void enviarFrame(unsigned long id, const byte* datos) {
@@ -655,6 +655,12 @@ void loop() {
       ponerInt16(datos, 4, dv ? 1 : 0);
       ponerInt16(datos, 6, crono.estado);       // 0 sin circuito, 1 esperando meta, 2 cronometrando
       enviarFrame(3207, datos);
+      // 3211 - la misma vuelta como texto "1:23.56": con units="time" RealDash
+      // se queda sin los decimales (en meta salia .000).
+      char txt[16];
+      if (crono.estado == 2) formatoVuelta(curso * 10, txt, sizeof(txt));
+      else strcpy(txt, "-:--.--");
+      enviarTexto(3211, txt);
     }
 
     // 3208 - cronometro a 1 Hz: ultima y mejor vuelta, numero de vuelta
@@ -666,6 +672,12 @@ void loop() {
       ponerInt16(datos, 4, crono.vuelta);
       ponerInt16(datos, 6, estadoTelemetria());   // 0 apagada, 1 sin WiFi, 2 falla envio, 3 OK
       enviarFrame(3208, datos);
+      // 3212 / 3213 - ultima y mejor como texto "1:23.56"
+      char txt[16];
+      if (crono.ultimaMs) formatoVuelta(crono.ultimaMs, txt, sizeof(txt)); else strcpy(txt, "-:--.--");
+      enviarTexto(3212, txt);
+      if (crono.mejorMs) formatoVuelta(crono.mejorMs, txt, sizeof(txt)); else strcpy(txt, "-:--.--");
+      enviarTexto(3213, txt);
     }
 
     // 3209 - mensaje del box (texto) y 3210 - su codigo numerico

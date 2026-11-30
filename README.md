@@ -178,6 +178,18 @@ Es un proyecto de **PlatformIO** (`esp32dev`, framework Arduino):
 
 Mientras se descarga el datalogger deja de grabar; vuelve a hacerlo al reiniciarlo. Los mismos comandos (`ls`, `get`, `rm`, `rmall`) se pueden escribir a mano en el monitor serie.
 
+
+## Descarga por WiFi y Google Drive
+
+Sin sacar la microSD: con el ordenador conectado al punto de acceso del móvil (la misma WiFi que el ESP32), `tools\descargar_wifi.bat`:
+
+1. Busca el ESP32 (IP dada, `rdm-datalogger.local`, la IP que publica en Firebase o 172.20.10.2).
+2. Baja los ficheros nuevos a `registros\AAAAMMDD\`. El que se está grabando se deja para la próxima vez.
+3. Junta `_gps.csv` y `_log.csv` de cada sesión en un **`.vbo`** (formato de Racelogic) para **Circuit Tools** (gratis, Windows y Mac): uno por piloto, con rpm, presión, temperatura y margen del aceite, G, y la meta y los parciales del circuito como puertas de cronometraje.
+4. Copia CSV y `.vbo` a `<carpeta de Google Drive>\AAAA-MM-DD Circuito\`. La carpeta se pregunta la primera vez y se guarda en `tools\config_local.json` (no va al repo).
+
+En el ESP32 (`src/servidor.*`, tarea aparte en el núcleo 0): `http://<ip>/` (lista con enlaces, sirve también desde el móvil), `/lista` (JSON) y `/f?n=<fichero>`.
+
 ## Visor de vueltas
 
 Tiempos por vuelta y comparativa de vueltas a partir de los `_gps.csv` (y `_log.csv`), sin internet.

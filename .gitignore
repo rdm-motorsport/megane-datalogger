@@ -9,3 +9,6 @@ __pycache__/
 # Configuracion de la telemetria con claves (va en la microSD, nunca al repo)
 telemetria.json
 .firebase/
+
+# Configuracion local del ordenador (carpeta de Google Drive)
+tools/config_local.json

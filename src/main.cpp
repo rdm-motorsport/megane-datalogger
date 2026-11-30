@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <Wire.h>
 #include <Adafruit_ADS1X15.h>
+#include "servidor.h"         // descarga de la microSD por WiFi
 #include "enlace.h"           // RealDash por WiFi (rama realdash-wifi)
 #include "esp_rom_sys.h"     // esp_rom_delay_us (seguro dentro de la ISR)
 #include "soc/gpio_reg.h"    // GPIO_IN_REG: lectura directa del pin en la ISR
@@ -247,6 +248,17 @@ void enviarTramas() {
   nTx = 0;
 }
 
+// true si el fichero (nombre sin '/') es uno de los que se estan grabando
+bool ficheroGrabandose(const char* nombre) {
+  Registro* regs[] = {&regDatos, &regPulsos, &regGps};
+  for (Registro* r : regs) {
+    if (!r->activo()) continue;
+    const char* n = strrchr(r->ruta(), '/');
+    if (strcmp(n ? n + 1 : r->ruta(), nombre) == 0) return true;
+  }
+  return false;
+}
+
 // ==========================================================
 void setup() {
   // ~900 caracteres por segundo al monitor: con el buffer de serie normal el
@@ -342,6 +354,7 @@ void setup() {
   if (!fs) Serial.println("ERROR: sin microSD no hay /telemetria.json: sin WiFi no hay RealDash");
   if (fs) {
     iniciarTelemetria(*fs);
+    iniciarServidorArchivos(*fs, ficheroGrabandose);
     Serial.printf("Memoria: %lu libre, bloque mayor %lu (tras arrancar la telemetria)\n",
                   (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMaxAllocHeap());
   }

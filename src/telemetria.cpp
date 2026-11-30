@@ -275,7 +275,7 @@ static void tarea(void*) {
     c.n--;                                   // quitar la } de live para meter dg dentro
     c.add(",\"dg\":%s", dg);
     if (msgId) c.add(",\"msg\":{\"id\":%.0f,\"est\":\"%s\"}", msgId, msgEstado);
-    c.add(",\"pil\":\"%s\",\"pils\":%s", pil, pilotoListaJson);
+    c.add(",\"pil\":\"%s\",\"pils\":%s,\"ip\":\"%s\"", pil, pilotoListaJson, WiFi.localIP().toString().c_str());
     c.add("}");
     bool conInfo = false, conVuelta = false, conPiloto = false;
     if (historico) {

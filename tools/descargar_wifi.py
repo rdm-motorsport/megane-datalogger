@@ -197,7 +197,7 @@ def escribir_vbo(ruta, filas_gps, horas, log_ms, log_filas, circuito, piloto, se
     out.append(f"File created on {fecha:%d/%m/%Y} @ {fecha:%H:%M:%S}")
     out.append("")
     out.append("[header]")
-    out += ["satellites", "time", "latitude", "longitude", "velocity kmh", "heading"]
+    out += ["satellites", "time", "latitude", "longitude", "velocity kmh", "heading", "height"]
     out += [c[0] for c in canales] + ["Accel long", "Accel lat"]
     out.append("")
     out.append("[channel units]")
@@ -220,7 +220,7 @@ def escribir_vbo(ruta, filas_gps, horas, log_ms, log_filas, circuito, piloto, se
         out.append(f"circuit {circuito.get('nombre', '')}")
     out.append("")
     out.append("[column names]")
-    out.append("sats time lat long velocity heading " + " ".join(c[1] for c in canales) + " accellong accellat")
+    out.append("sats time lat long velocity heading height " + " ".join(c[1] for c in canales) + " accellong accellat")
     out.append("")
     out.append("[data]")
     for f, h in zip(filas_gps, horas):
@@ -232,7 +232,8 @@ def escribir_vbo(ruta, filas_gps, horas, log_ms, log_filas, circuito, piloto, se
         hh = int(h // 3600); mm = int(h % 3600 // 60); ss = h % 60
         vals = [f"{int(num(f['sats'])):03d}", f"{hh:02d}{mm:02d}{ss:05.2f}",
                 f"{lat_vbo(num(f['lat'])):012.5f}", f"{lon_vbo(num(f['lon'])):012.5f}",
-                f"{num(f['vel_kmh']):07.3f}", f"{num(f['rumbo_deg']) % 360:06.2f}"]
+                f"{num(f['vel_kmh']):07.3f}", f"{num(f['rumbo_deg']) % 360:06.2f}",
+                f"{num(f.get('altura_m')):+09.2f}"]   # Circuit Tools exige height; sin dato, 0
         vals += [f"{num(lf.get(c[3])):+.5E}" for c in canales]
         vals += [f"{num(f.get('g_long')):+.5E}", f"{num(f.get('g_lat')):+.5E}"]
         out.append(" ".join(vals))

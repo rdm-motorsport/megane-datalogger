@@ -63,6 +63,8 @@ Campos del diagnóstico (valores del último segundo completo salvo los acumulad
 | `pila` | pila libre de la tarea de envío (bytes; nunca usada) |
 | `lps`, `lmax` | vueltas del loop por segundo; la más lenta sin contar la espera de 30 ms (ms) |
 | `sd` | volcado a la microSD más lento (ms) |
+| `sdperd` | líneas que no cupieron en los buffers de la SD (acum.) |
+| `sderr`, `sdcod` | escrituras fallidas en la SD (acum.; se reintentan reabriendo el fichero) y `errno` de la última (−1 no se pudo abrir, −2 escritura corta sin `errno`) |
 | `btw`, `btf`, `bt`, `btd` | `SerialBT.write` más lento (ms; si la cola está llena espera hasta 1 s), escrituras rechazadas (acum.), RealDash conectado, desconexiones (acum.) |
 | `gps`, `gerr` | posiciones recibidas por segundo, tramas con checksum mal (acum.) |
 | `rssi`, `wcaida` | señal WiFi (dBm), caídas de WiFi (acum.) |

@@ -324,7 +324,7 @@ void setup() {
     regDatos.abrir(*fs, ruta,
         "ms,presion_bar,temp_c,rpm,rpm_cruda,periodo_us,descartados,"
         "p_esperada_bar,margen_bar,rail5_v,rail3v3_v,a0_v,a1_v,a2_v,a3_v,"
-        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt,heap,trabajo_ms,sd_ms,bt_ms,piloto");
+        "psi_crudo,r_ntc_ohm,temp_cruda_c,bt,heap,trabajo_ms,sd_ms,bt_ms,piloto,sd_err");
     if (LOG_PULSOS) {
       snprintf(ruta, sizeof(ruta), "/pul_%04d.csv", sesion);
       regPulsos.abrir(*fs, ruta, "t_us");
@@ -441,12 +441,12 @@ void actualizarRpm() {
   else              rpmFilt += ALFA_RPM * (rpm - rpmFilt);
 }
 
-// 0 = sin registro, 1 = grabando en SD, 2 = dejo de grabar por un error
-// (tarjeta llena o fallo de escritura)
+// 0 = sin registro, 1 = grabando en SD, 2 = la ultima escritura de algun
+// fichero fallo (se reintenta en la siguiente; tarjeta llena, extraida...)
 int16_t estadoSD() {
-  if (regDatos.activo()) return 1;
-  if (regDatos.fallo())  return 2;
-  return 0;
+  if (!regDatos.activo()) return 0;
+  if (regDatos.fallo() || regPulsos.fallo() || regGps.fallo()) return 2;
+  return 1;
 }
 
 // Pone en hora el ESP32 con el GPS (asi la tarjeta guarda fechas reales) y
@@ -554,14 +554,14 @@ void loop() {
   static unsigned long ultimoPiloto = 0;
   if (millis() - ultimoPiloto > 1000) { ultimoPiloto = millis(); pilotoActual(pilotoLog, sizeof(pilotoLog)); }
   regDatos.printf("%lu,%.3f,%.2f,%.0f,%.0f,%lu,%lu,%.3f,%.3f,%.4f,%.4f,"
-                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d,%lu,%u,%u,%u,%s\n",
+                  "%.5f,%.5f,%.5f,%.5f,%.2f,%.0f,%.2f,%d,%lu,%u,%u,%u,%s,%lu\n",
                   millis(), presionFilt, tempFilt, rpmFilt, rpm,
                   (unsigned long)periodoMediana, (unsigned long)flancosDescartados,
                   pEsperada, margen, v5, v3v3, vA0, vA1, vA2, vA3,
                   psi, rNTC, temp, realdash.hasClient() ? 1 : 0,
                   (unsigned long)ESP.getFreeHeap(),
                   msTrabajoUltimo, msSdUltimo, msBtUltimo,     // tiempos del loop anterior
-                  pilotoLog);
+                  pilotoLog, (unsigned long)Registro::erroresEscritura());
   msSdUltimo = 0;
 
   ponerFechaConGps();
@@ -584,6 +584,7 @@ void loop() {
     f.gpsErrores = gnss.nErrores; f.bt = realdash.hasClient();
     f.epochUtc = gnss.epochUtc ? gnss.epochUtc + (millis() - gnss.msEpoch) / 1000 : 0;
     f.sdPerdidas = Registro::lineasPerdidas();
+    f.sdErrores = Registro::erroresEscritura(); f.sdErrno = Registro::ultimoError();
     actualizarTelemetria(f);
   }
 
@@ -781,9 +782,11 @@ void loop() {
                     (unsigned long)gnss.nDetecciones, (unsigned long)gnss.nPerdidas);
     }
     Serial.printf("         Diag: loop %u/s, mas lento %u ms, SD max %u ms, BT max %u ms, "
-                  "BT rechazos %lu, BT desconexiones %u, GPS %u/s, SD lineas perdidas %lu\n",
+                  "BT rechazos %lu, BT desconexiones %u, GPS %u/s, SD lineas perdidas %lu, "
+                  "SD fallos de escritura %lu (errno %d)\n",
                   diagUltimo.loops, diagUltimo.trabajoMaxMs, diagUltimo.sdMaxMs,
-                  diagUltimo.btMaxMs, (unsigned long)btFallos, btDesconexiones, diagUltimo.gps, (unsigned long)Registro::lineasPerdidas());
+                  diagUltimo.btMaxMs, (unsigned long)btFallos, btDesconexiones, diagUltimo.gps, (unsigned long)Registro::lineasPerdidas(),
+                  (unsigned long)Registro::erroresEscritura(), Registro::ultimoError());
     realdash.imprimir();
     imprimirTelemetria();
     if (crono.estado == 0) {

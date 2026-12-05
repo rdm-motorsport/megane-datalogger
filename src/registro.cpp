@@ -1,5 +1,6 @@
 #include "registro.h"
 #include <stdarg.h>
+#include <errno.h>
 
 // ---------------------------------------------------------------- tarea de escritura
 static const int MAX_REGISTROS = 4;
@@ -9,10 +10,14 @@ static TaskHandle_t tareaSD = nullptr;
 static volatile uint32_t msEscrituraMax = 0;
 static volatile uint32_t perdidas = 0;
 static volatile uint32_t msUltima = 0;
+static volatile uint32_t nErrores = 0;
+static volatile int errUltimo = 0;
 
 uint32_t Registro::leerMsEscrituraMax() { uint32_t v = msEscrituraMax; msEscrituraMax = 0; return v; }
 uint32_t Registro::lineasPerdidas() { return perdidas; }
 uint32_t Registro::msUltimaEscritura() { return msUltima; }
+uint32_t Registro::erroresEscritura() { return nErrores; }
+int Registro::ultimoError() { return errUltimo; }
 
 static void tareaEscritura(void*) {
   for (;;) {
@@ -27,16 +32,36 @@ static void registrar(Registro* r) {
   if (!tareaSD) xTaskCreatePinnedToCore(tareaEscritura, "sd", 6144, nullptr, 1, &tareaSD, 0);
 }
 
+// Escribe len bytes. Si falla, cuenta el error, cierra el fichero (FatFs lo deja
+// en error hasta cerrarlo), lo reabre para anadir y reintenta lo que falto una vez.
+// Devuelve false si no lo consigue: el bloque se pierde y el fichero queda cerrado
+// hasta la siguiente llamada, que vuelve a intentar abrirlo.
+bool Registro::escribirTodo(const uint8_t* p, size_t len) {
+  for (int intento = 0; intento < 2; intento++) {
+    if (!f) {
+      errno = 0;
+      f = fs_->open(ruta_, FILE_APPEND);
+      if (!f) { nErrores++; errUltimo = errno ? errno : -1; return false; }
+    }
+    errno = 0;
+    size_t escritos = f.write(p, len);
+    if (escritos == len) { f.flush(); return true; }
+    nErrores++;
+    errUltimo = errno ? errno : -2;          // -2: escritura corta sin errno
+    p += escritos; len -= escritos;
+    f.close();                               // al reabrir, sigue al final de lo que si se escribio
+  }
+  return false;
+}
+
 // La tarea pasa a la tarjeta el buffer que le ha dejado el loop.
 void Registro::escribirPendiente() {
   size_t len = nPend;
   if (!len) return;
   __sync_synchronize();                    // ver el act que dejo el loop antes de nPend
-  if (ok && !error) {
+  if (ok) {
     uint32_t t0 = millis();
-    size_t escritos = f.write((const uint8_t*)buf[act ^ 1], len);
-    if (escritos != len) error = true;     // tarjeta llena o extraida
-    else f.flush();
+    error = !escribirTodo((const uint8_t*)buf[act ^ 1], len);
     uint32_t dt = millis() - t0;
     msUltima = dt;
     if (dt > msEscrituraMax) msEscrituraMax = dt;
@@ -65,6 +90,7 @@ void Registro::esperarTarea() {
 
 bool Registro::abrir(fs::FS& fs, const char* ruta, const char* cabecera) {
   strlcpy(ruta_, ruta, sizeof(ruta_));
+  fs_ = &fs;
   if (!buf[0]) { buf[0] = (char*)malloc(tam); buf[1] = (char*)malloc(tam); }
   if (!buf[0] || !buf[1]) return false;
   f = fs.open(ruta, FILE_WRITE);
@@ -79,7 +105,7 @@ bool Registro::abrir(fs::FS& fs, const char* ruta, const char* cabecera) {
 }
 
 void Registro::printf(const char* fmt, ...) {
-  if (!ok || error) { if (error) ok = false; return; }
+  if (!ok) return;
   for (int intento = 0; intento < 2; intento++) {
     va_list args;
     va_start(args, fmt);
@@ -94,7 +120,6 @@ void Registro::printf(const char* fmt, ...) {
 }
 
 void Registro::volcar() {
-  if (error) ok = false;
   if (!ok) return;
   pasarATarea();                           // si la tarea esta ocupada, se reintenta en el siguiente
 }
@@ -104,7 +129,7 @@ void Registro::cerrar() {
   esperarTarea();
   pasarATarea();
   esperarTarea();
-  f.close();
+  if (f) f.close();
   ok = false;
 }
 
@@ -113,12 +138,10 @@ bool Registro::renombrar(fs::FS& fs, const char* nueva) {
   esperarTarea();
   pasarATarea();
   esperarTarea();
-  if (error) { ok = false; return false; }
-  f.close();
+  if (f) f.close();                        // (si fallo la ultima escritura, ya estaba cerrado)
   bool hecho = fs.rename(ruta_, nueva);
   if (hecho) strlcpy(ruta_, nueva, sizeof(ruta_));
-  f = fs.open(ruta_, FILE_APPEND);
-  if (!f) { ok = false; error = true; }
+  f = fs.open(ruta_, FILE_APPEND);         // si falla, la tarea lo reintenta al escribir
   return hecho;
 }
 

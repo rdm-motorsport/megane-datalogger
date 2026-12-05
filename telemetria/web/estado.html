@@ -179,6 +179,7 @@ function filas(d, L) {
     ['microSD', [
       { et: 'Estado', va: ['sin tarjeta', 'grabando', 'ERROR'][L ? L.sd : 0] || '–', n: L ? (L.sd === 1 ? 'ok' : 'mal') : '' },
       f('Volcado más lento (último s)', d.sd + ' ms', 'sd', d.sd),
+      { et: 'Fallos de escritura (se reintentan)', va: d.sderr == null ? '–' : d.sderr + (d.sderr ? ' (último errno ' + d.sdcod + ')' : ''), n: d.sderr == null ? '' : (d.sderr ? 'aviso' : 'ok') },
     ]],
     ['Bluetooth (RealDash)', [
       { et: 'RealDash', va: d.bt ? 'conectado' : 'desconectado', n: d.bt ? 'ok' : 'aviso' },
@@ -236,6 +237,7 @@ function pintarEventos() {
     sube('wcaida', 'Se cayó la WiFi', d, s);
     sube('fal', 'Falló el envío a Firebase', d, s);
     sube('gerr', 'Tramas del GPS con error', d, s);
+    sube('sderr', 'Falló una escritura en la microSD', d, s);
     if (a && d.hmin < a.hmin && nivel('hmin', d.hmin) === 'mal' && nivel('hmin', a.hmin) !== 'mal') ev.push([s, 'Memoria mínima por debajo de ' + kb(UMBRALES.hmin.mal)]);
     for (const k of ['lmax', 'sd', 'btw']) if (nivel(k, d[k]) === 'mal')
       ev.push([s, { lmax: 'Loop lento: ', sd: 'microSD lenta: ', btw: 'Bluetooth atascado: ' }[k] + d[k] + ' ms']);

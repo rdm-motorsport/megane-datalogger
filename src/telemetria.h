@@ -50,6 +50,8 @@ struct FotoTelemetria {
   bool     bt;              // RealDash conectado
   uint32_t epochUtc;        // hora UTC actual del GPS (s desde 1970), 0 = aun no hay
   uint32_t sdPerdidas;      // lineas que no cupieron en los buffers de la SD (acumulado)
+  uint32_t sdErrores;       // escrituras fallidas en la SD (acumulado; se reintentan reabriendo)
+  int      sdErrno;         // errno de la ultima escritura fallida (0 = ninguna)
 };
 
 // Lee /telemetria.json de la microSD y, si esta bien, arranca la WiFi y la

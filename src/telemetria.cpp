@@ -259,19 +259,19 @@ static void tarea(void*) {
           (unsigned long)f.mejorMs, f.vuelta, (long)f.deltaMs, f.deltaValida ? 1 : 0,
           f.estadoSD, (unsigned long)ESP.getFreeHeap(), WiFi.RSSI());
     // Diagnostico (ver telemetria/README.md): en /live/dg y, con historico, en /sesiones/<id>/dg/<seg>
-    static char dg[400];
+    static char dg[460];
     snprintf(dg, sizeof(dg),
              "{\"heap\":%lu,\"hmin\":%lu,\"hblq\":%lu,\"pila\":%lu,"
              "\"lps\":%u,\"lmax\":%u,\"sd\":%u,\"btw\":%u,\"btf\":%lu,\"bt\":%d,\"btd\":%u,"
              "\"gps\":%u,\"gerr\":%lu,\"rssi\":%d,\"wcaida\":%lu,\"http\":%lu,\"cod\":%d,"
-             "\"ok\":%lu,\"fal\":%lu,\"arr\":\"%s\",\"wmot\":%u,\"sdperd\":%lu}",
+             "\"ok\":%lu,\"fal\":%lu,\"arr\":\"%s\",\"wmot\":%u,\"sdperd\":%lu,\"sderr\":%lu,\"sdcod\":%d}",
              (unsigned long)ESP.getFreeHeap(), (unsigned long)ESP.getMinFreeHeap(),
              (unsigned long)ESP.getMaxAllocHeap(), (unsigned long)pilaLibre,
              f.loopsS, f.trabajoMaxMs, f.sdMaxMs, f.btMaxMs, (unsigned long)f.btFallos,
              f.bt ? 1 : 0, f.btDesconexiones, f.gpsS, (unsigned long)f.gpsErrores, WiFi.RSSI(),
              (unsigned long)nCaidasWifi, (unsigned long)durUltimo, ultimoCodigo,
              (unsigned long)nOk, (unsigned long)nFallos, motivoArranque(), motivoWifi,
-             (unsigned long)f.sdPerdidas);
+             (unsigned long)f.sdPerdidas, (unsigned long)f.sdErrores, f.sdErrno);
     c.n--;                                   // quitar la } de live para meter dg dentro
     c.add(",\"dg\":%s", dg);
     if (msgId) c.add(",\"msg\":{\"id\":%.0f,\"est\":\"%s\"}", msgId, msgEstado);

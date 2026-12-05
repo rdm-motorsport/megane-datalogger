@@ -133,14 +133,15 @@ float rpm = 0;                // sin filtro (mediana)
 uint32_t periodoMediana = 0;  // us, diagnostico
 
 // ---------- Registro en microSD (sin tarjeta no se graba nada) ----------
-// log_NNNN.csv: medidas del motor, una linea por vuelta del loop (~20 Hz).
+// log_NNNN.csv: medidas del motor, una linea por vuelta del loop (50 Hz,
+//               PERIODO_LOOP_MS; hasta el 05/12 eran ~17 Hz).
 // pul_NNNN.csv: marca de tiempo (us) de cada pulso de rpm aceptado. Sirve para
 //               depurar el calculo de rpm.
 // gps_NNNN.csv: una linea por posicion del GPS, con los G y giros de su IMU.
 // Todos llevan la columna ms (millis desde el arranque) para cruzarlos.
 const bool LOG_PULSOS = true;
 SPIClass spiSD(HSPI);
-Registro regDatos(8192);     // ~3 KB/s
+Registro regDatos(12288);    // ~6 KB/s a 50 Hz: cada buffer aguanta ~2 s de tarjeta lenta
 Registro regPulsos(6144);    // hasta ~2,5 KB/s a 6500 rpm
 Registro regGps(4096);       // ~1,5 KB/s
 const unsigned long VOLCADO_MS = 1000;
@@ -164,13 +165,31 @@ const float P_MESETA   = 3.0;      // bar, tope
 const float P_ORDENADA = 0.0;      // bar a 0 rpm
 const float P_PENDIENTE = 0.00069; // bar por rpm (10 psi por 1000 rpm)
 
+// ---------- Ritmo del loop ----------
+// El loop va a ritmo fijo: cada vuelta lee el ADS, calcula y escribe una linea
+// en el log. Para leer mas rapido (freno, mariposa) se baja PERIODO_LOOP_MS;
+// a 10 ms (100 Hz) habria que subir el I2C a 400 kHz y el buffer del log.
+const uint32_t PERIODO_LOOP_MS = 20;       // 50 Hz
+const uint32_t PERIODO_REALDASH_MS = 40;   // todo cada 2 vueltas: 25 Hz (Ray: ~22 Hz). La trama
+                                           // de rpm va en todas las vueltas (50/s)
+
 // ---------- Filtrado exponencial ----------
-const float ALFA_PRESION = 0.25;   // rapido: la presion importa al instante
-const float ALFA_TEMP    = 0.03;   // lento: la temperatura no salta
-// rpm: se evalua en cada vuelta del loop (~50 ms). Con 0,5 la constante es
-// ~70 ms: suaviza el ultimo escalon sin dar inercia. La mediana ya quita el
+// Por constante de tiempo, para que no cambie al cambiar el ritmo del loop:
+// alfa = 1 - exp(-dt / tau). Son las mismas que habia con el loop a ~17 Hz
+// (alfas 0,25 / 0,03 y 0,5 con las rpm calculadas ~35 veces por segundo).
+const float TAU_PRESION_MS = 200;   // rapido: la presion importa al instante
+const float TAU_TEMP_MS    = 1900;  // lento: la temperatura no salta
+// rpm: suaviza el ultimo escalon sin dar inercia. La mediana ya quita el
 // ruido; si se quiere aguja mas tranquila, mejor amortiguar en RealDash.
-const float ALFA_RPM     = 0.5;
+const float TAU_RPM_MS     = 40;
+
+static inline float alfa(float dtMs, float tauMs) {
+  return dtMs <= 0 ? 0.0f : 1.0f - expf(-dtMs / tauMs);
+}
+
+// Ultima lectura de cada canal del ADS1115 (voltios)
+float vA0 = 0, vA1 = 0, vA2 = 0, vA3 = 0;
+float leerVoltios(int canal) { return ads.computeVolts(ads.readADC_SingleEnded(canal)); }
 
 float presionFilt = 0;
 float tempFilt    = 20;
@@ -275,7 +294,11 @@ void setup() {
   }
 
   ads.setGain(GAIN_ONE);                    // +-4,096 V  ->  0,125 mV/bit
-  ads.setDataRate(RATE_ADS1115_250SPS);
+  // 860 SPS (antes 250): ~2 ms por lectura con el I2C a 100 kHz. El ruido
+  // sube algo, pero sigue muy por debajo del de los sensores.
+  ads.setDataRate(RATE_ADS1115_860SPS);
+  vA0 = leerVoltios(CH_REF5); vA1 = leerVoltios(CH_REF3V3);    // todos los canales
+  vA2 = leerVoltios(CH_NTC);  vA3 = leerVoltios(CH_PRESION);   // antes del primer loop
 
   // El PC817 invierte: senal alta en el cuadro -> GPIO a masa -> flanco de bajada
   pinMode(PIN_RPM, INPUT);                  // la pull-up es la 10k externa
@@ -437,8 +460,11 @@ void actualizarRpm() {
   if (rpm > RPM_MAX) rpm = RPM_MAX;
 
   // 4) Filtro ligero (enganche directo al arrancar)
+  static uint32_t tAnt = 0;
+  uint32_t ahora = millis();
   if (rpmFilt == 0) rpmFilt = rpm;
-  else              rpmFilt += ALFA_RPM * (rpm - rpmFilt);
+  else              rpmFilt += alfa(ahora - tAnt, TAU_RPM_MS) * (rpm - rpmFilt);
+  tAnt = ahora;
 }
 
 // 0 = sin registro, 1 = grabando en SD, 2 = la ultima escritura de algun
@@ -496,11 +522,19 @@ void loop() {
   realdash.atender();
   actualizarRpm();
 
-  // ---------- Lectura de los 4 canales ----------
-  float vA0 = ads.computeVolts(ads.readADC_SingleEnded(CH_REF5));
-  float vA1 = ads.computeVolts(ads.readADC_SingleEnded(CH_REF3V3));
-  float vA2 = ads.computeVolts(ads.readADC_SingleEnded(CH_NTC));
-  float vA3 = ads.computeVolts(ads.readADC_SingleEnded(CH_PRESION));
+  // ---------- Lectura del ADS1115 ----------
+  // La presion, en cada vuelta. Las referencias de los railes y la NTC, una
+  // por vuelta y por turnos: cada una a ~17 Hz, como antes (cambian despacio).
+  // Dos lecturas por vuelta: ~4-5 ms.
+  static const int LENTOS[3] = {CH_REF5, CH_REF3V3, CH_NTC};
+  static int turno = 0;
+  vA3 = leerVoltios(CH_PRESION);
+  int chLento = LENTOS[turno];
+  turno = (turno + 1) % 3;
+  float vLento = leerVoltios(chLento);
+  if (chLento == CH_REF5) vA0 = vLento;
+  else if (chLento == CH_REF3V3) vA1 = vLento;
+  else vA2 = vLento;
 
   // ---------- Reconstruccion de los railes ----------
   float v5   = vA0 / DIV_REF;
@@ -523,14 +557,24 @@ void loop() {
   }
 
   // ---------- Filtrado ----------
+  // La temperatura solo avanza cuando hay lectura nueva de la NTC.
+  static uint32_t tPresAnt = 0, tTempAnt = 0;
+  uint32_t ahoraF = millis();
+  float dtPres = ahoraF - tPresAnt;
   if (primeraVuelta) {
     presionFilt = bar;
     if (temp > -90) tempFilt = temp;
     primeraVuelta = false;
+    tTempAnt = ahoraF;
+    dtPres = 0;
   } else {
-    presionFilt += ALFA_PRESION * (bar - presionFilt);
-    if (temp > -90) tempFilt += ALFA_TEMP * (temp - tempFilt);
+    presionFilt += alfa(dtPres, TAU_PRESION_MS) * (bar - presionFilt);
+    if (chLento == CH_NTC && temp > -90) {
+      tempFilt += alfa(ahoraF - tTempAnt, TAU_TEMP_MS) * (temp - tempFilt);
+      tTempAnt = ahoraF;
+    }
   }
+  tPresAnt = ahoraF;
 
   // ---------- Margen de presion respecto a lo esperado ----------
   // Negativo = por debajo de lo que deberia dar a ese regimen.
@@ -538,7 +582,7 @@ void loop() {
   // subir de vueltas la minima sube antes que la presion filtrada y el margen
   // da picos negativos de un segundo (15 de los 25 negativos del 28/11).
   static float rpmMargen = 0;
-  rpmMargen += ALFA_PRESION * (rpmFilt - rpmMargen);
+  rpmMargen += alfa(dtPres, TAU_PRESION_MS) * (rpmFilt - rpmMargen);
   // Tampoco cuenta los primeros 5 s con el motor en marcha (al arrancar la
   // presion aun esta subiendo).
   static unsigned long motorDesde = 0;
@@ -602,7 +646,10 @@ void loop() {
   bool btAhora = realdash.hasClient();
   if (btAntes && !btAhora) btDesconexiones++;
   btAntes = btAhora;
-  if (btAhora) {
+  static unsigned long ultimoRD = 0;
+  // (con 5 ms de holgura: si no, con vueltas de 20 ms saldria cada 60 ms)
+  if (btAhora && millis() - ultimoRD >= PERIODO_REALDASH_MS - 5) {
+    ultimoRD = millis();
     byte datos[8];
 
     // 3200 - valores calculados y filtrados
@@ -724,6 +771,16 @@ void loop() {
     ponerInt16(datos, 6, (int16_t)(margenValido ? 1 : 0));
     enviarFrame(3203, datos);
     enviarTramas();
+  } else if (btAhora) {
+    // Entre dos envios completos, solo la trama de rpm con el valor recien
+    // calculado: la barra va menos a saltos al subir o cortar de golpe.
+    byte datos[8];
+    ponerInt16(datos, 0, (int16_t)rpmFilt);
+    ponerInt16(datos, 2, (int16_t)(margen * 100));
+    ponerInt16(datos, 4, (int16_t)(pEsperada * 100));
+    ponerInt16(datos, 6, (int16_t)(margenValido ? 1 : 0));
+    enviarFrame(3203, datos);
+    enviarTramas();
   }
 
   // ---------- Monitor serie (1 vez por segundo) ----------
@@ -818,26 +875,12 @@ void loop() {
     diagAcum = Diag();
   }
 
-  // Espera de ~30 ms (loop a ~20-25 Hz) atendiendo el GPS y los comandos.
-  // A mitad de la espera se manda otra vez la trama de rpm con el valor
-  // recien calculado: RealDash recibe las rpm el doble de veces (~35/s) y la
-  // barra va menos a saltos al subir o cortar de golpe.
-  unsigned long t0 = millis();
-  bool rpmExtra = false;
+  // Hasta completar el periodo, atendiendo el GPS y los comandos. Si la vuelta
+  // se ha pasado del periodo, se atienden una vez y se sigue.
   do {
     atenderGnss();
     atenderComandosSerie(detenerGrabacion);
-    if (!rpmExtra && millis() - t0 >= 15 && realdash.hasClient()) {
-      rpmExtra = true;
-      actualizarRpm();
-      byte d[8];
-      ponerInt16(d, 0, (int16_t)rpmFilt);
-      ponerInt16(d, 2, (int16_t)(margen * 100));
-      ponerInt16(d, 4, (int16_t)(pEsperada * 100));
-      ponerInt16(d, 6, (int16_t)(margenValido ? 1 : 0));
-      enviarFrame(3203, d);
-      enviarTramas();
-    }
+    if (millis() - tLoop >= PERIODO_LOOP_MS) break;
     delay(1);
-  } while (millis() - t0 < 30);
+  } while (millis() - tLoop < PERIODO_LOOP_MS);
 }

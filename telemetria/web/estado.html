@@ -112,8 +112,8 @@ const UMBRALES = {
   hblq:  { aviso: 25000, mal: 16000, menor: true },   // HTTPS necesita bloques de ~16 KB
   heap:  { aviso: 35000, mal: 20000, menor: true },
   pila:  { aviso: 2048,  mal: 1024,  menor: true },
-  lps:   { aviso: 19,    mal: 15,    menor: true },
-  lmax:  { aviso: 80,    mal: 150 },
+  lps:   { aviso: 45,    mal: 35,    menor: true },   // loop a 50 Hz desde el 05/12 (antes ~17)
+  lmax:  { aviso: 30,    mal: 100 },   // periodo de 20 ms
   sd:    { aviso: 150,   mal: 500 },
   btw:   { aviso: 30,    mal: 200 },
   gps:   { aviso: 9,     mal: 5,     menor: true },

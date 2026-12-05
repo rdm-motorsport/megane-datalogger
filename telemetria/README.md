@@ -61,7 +61,7 @@ Campos del diagnóstico (valores del último segundo completo salvo los acumulad
 |---|---|
 | `heap`, `hmin`, `hblq` | memoria libre ahora, mínimo desde el arranque, bloque contiguo mayor (bytes) |
 | `pila` | pila libre de la tarea de envío (bytes; nunca usada) |
-| `lps`, `lmax` | vueltas del loop por segundo; la más lenta sin contar la espera de 30 ms (ms) |
+| `lps`, `lmax` | vueltas del loop por segundo (50 desde el 05/12; antes ~17); la más lenta sin contar la espera hasta completar los 20 ms (ms) |
 | `sd` | volcado a la microSD más lento (ms) |
 | `sdperd` | líneas que no cupieron en los buffers de la SD (acum.) |
 | `sderr`, `sdcod` | escrituras fallidas en la SD (acum.; se reintentan reabriendo el fichero) y `errno` de la última (−1 no se pudo abrir, −2 escritura corta sin `errno`) |

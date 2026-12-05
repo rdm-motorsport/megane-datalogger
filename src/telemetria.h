@@ -39,8 +39,8 @@ struct FotoTelemetria {
   // varios
   int16_t  estadoSD;
   // diagnostico del ultimo segundo completo (lo calcula el loop)
-  uint16_t loopsS;          // vueltas del loop en ese segundo (~22 normal)
-  uint16_t trabajoMaxMs;    // la vuelta mas lenta sin contar la espera de 30 ms
+  uint16_t loopsS;          // vueltas del loop en ese segundo (50 normal desde el 05/12; antes ~17)
+  uint16_t trabajoMaxMs;    // la vuelta mas lenta sin contar la espera hasta el periodo (20 ms)
   uint16_t sdMaxMs;         // volcado a la microSD mas lento
   uint16_t btMaxMs;         // SerialBT.write mas lento (si se atasca, espera hasta 1 s)
   uint16_t gpsS;            // posiciones del GPS recibidas (10 normal)

@@ -229,6 +229,8 @@ def escribir_vbo(ruta, filas_gps, horas, log_ms, log_filas, circuito, piloto, se
         if i >= len(log_ms) or (i > 0 and ms - log_ms[i - 1] < log_ms[i] - ms):
             i -= 1
         lf = log_filas[i] if log_ms and 0 <= i < len(log_filas) else {}
+        if lf and abs(log_ms[i] - ms) > 2000:    # el log se corto: mejor 0 que el ultimo valor congelado
+            lf = {}
         hh = int(h // 3600); mm = int(h % 3600 // 60); ss = h % 60
         vals = [f"{int(num(f['sats'])):03d}", f"{hh:02d}{mm:02d}{ss:05.2f}",
                 f"{lat_vbo(num(f['lat'])):012.5f}", f"{lon_vbo(num(f['lon'])):012.5f}",
